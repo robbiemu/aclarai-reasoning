@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import pytest
 from aclarai_contracts import Evidence, Ref, Scope, Status
-from aclarai_reasoning import originals, synthesize
+
+from aclarai_reasoning import observation_support, originals, synthesize
 
 SCOPE = Scope("provider", "synthetic", ("permitted",))
 A = Evidence(
@@ -37,17 +38,102 @@ def test_preserve_independent_backing_units():
         assert linked and linked <= {t.id for t in pages if t != p}
 
 
+def test_observation_support_follows_shared_sources_and_preserves_distinct_refs():
+    earlier = replace(A, ref=replace(A.ref, unit_id="earlier", start=1, end=4))
+    unrelated = replace(A, ref=replace(A.ref, unit_id="unrelated"))
+    single = replace(
+        OBSERVATION,
+        ref=replace(OBSERVATION.ref, source_id="other", unit_id="a"),
+        sources=(earlier.ref,),
+    )
+    bridge = replace(
+        A, ref=replace(A.ref, unit_id="bridge"), sources=(single.ref, B.ref)
+    )
+    combined = replace(
+        OBSERVATION,
+        ref=replace(OBSERVATION.ref, unit_id="z", start=0, end=4),
+        sources=(bridge.ref, OBSERVATION.ref, A.ref, A.ref),
+    )
+    records = (
+        single,
+        combined,
+        unrelated,
+        B,
+        OBSERVATION,
+        bridge,
+        A,
+        earlier,
+        A,
+        single,
+    )
+    result = observation_support(records)
+    assert result == observation_support(records[::-1])
+    assert result.status == Status.COMPLETE
+    assert result.items == (
+        (OBSERVATION.ref, (A, B)),
+        (combined.ref, (earlier, A, B)),
+        (single.ref, (earlier,)),
+    )
+    assert originals(records).items == (earlier, A, unrelated, B)
+
+
+@pytest.mark.parametrize("records", [(), (A, B)])
+def test_no_observations_is_verified_empty(records):
+    result = observation_support(records)
+    assert result.status == Status.COMPLETE
+    assert result.items == ()
+
+
+def test_deep_observation_support_is_iterative():
+    chain = [A]
+    for i in range(1500):
+        chain.append(
+            replace(A, ref=replace(A.ref, unit_id=str(i)), sources=(chain[-1].ref,))
+        )
+    observation = replace(OBSERVATION, sources=(chain[-1].ref,))
+    records = (observation, *reversed(chain))
+    assert observation_support(records).items == ((observation.ref, (A,)),)
+    assert originals(records).items == (A,)
+
+
+def test_invalid_branch_withholds_all_observation_support():
+    bridge = replace(A, ref=replace(A.ref, unit_id="bridge"))
+    other = replace(
+        OBSERVATION,
+        ref=replace(OBSERVATION.ref, unit_id="other"),
+        sources=(bridge.ref,),
+    )
+    for source, status in (
+        (replace(A.ref, scope=Scope("provider", "elsewhere")), Status.DENIED),
+        (replace(A.ref, unit_id="missing"), Status.INCOMPLETE),
+        (replace(A.ref, revision="wrong"), Status.INCOMPLETE),
+        (replace(A.ref, start=0, end=3), Status.INCOMPLETE),
+        (other.ref, Status.INCOMPLETE),
+    ):
+        records = (A, B, OBSERVATION, other, replace(bridge, sources=(A.ref, source)))
+        for resolve in (originals, observation_support):
+            result = resolve(records)
+            assert result.status == status
+            assert result.items == ()
+
+
 def test_invalid_sources():
     invalid = [
         ((OBSERVATION, A), Status.INCOMPLETE),
         ((replace(OBSERVATION, sources=(OBSERVATION.ref,)),), Status.INCOMPLETE),
         ((replace(A, valid=False),), Status.STALE),
+        ((A, B, OBSERVATION, replace(OBSERVATION, sources=(A.ref,))), Status.STALE),
+        ((A, B, OBSERVATION, replace(B, text="Conflicting fact.")), Status.STALE),
+        ((A, B, replace(OBSERVATION, sources=())), Status.INCOMPLETE),
         ((A, replace(A, ref=replace(A.ref, revision="2"))), Status.STALE),
         ((replace(A, tags=()),), Status.DENIED),
         ((A, replace(B, ref=replace(B.ref, scope=Scope("other", "x")))), Status.DENIED),
     ]
     for facts, status in invalid:
-        assert originals(facts).status == status
+        for resolve in (originals, observation_support):
+            result = resolve(facts)
+            assert result.status == status
+            assert result.items == ()
         assert not synthesize(facts)
     assert not synthesize((replace(A, text="TODO"),))
     assert not synthesize(())

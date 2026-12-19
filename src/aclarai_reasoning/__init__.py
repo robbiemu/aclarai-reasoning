@@ -3,7 +3,7 @@
 from aclarai_contracts import API_VERSION
 
 from .assessment import Comparison, Risk, compare, risks
-from .evidence import originals
+from .evidence import observation_support, originals
 from .synthesis import synthesize
 
 __all__ = [
@@ -11,6 +11,7 @@ __all__ = [
     "Comparison",
     "Risk",
     "compare",
+    "observation_support",
     "originals",
     "risks",
     "synthesize",

@@ -32,6 +32,13 @@ identical text retain distinct citations. A missing, invalid or unauthorized
 dependency withholds the group. The caller owns inventory completeness,
 revalidation, and preservation of the last verified publication.
 
+`observation_support(evidence)` applies the same checks and returns an
+`Answer` with one `(observation_ref, tuple_of_originals)` pair per observation,
+including those with one source. It follows intermediate records of any kind
+and counts each exact source reference once per observation. Both observations
+and their sources are ordered by source ID and unit ID. A complete answer can
+be empty when there are no observations. Failed validation returns no pairs.
+
 Tier 2 separates recorded evidence from interpretation, uncertainty and a
 proposed test. Tier 3 links a subject and question to that synthesis and adds
 a concept when the evidence identifies one. Resolve the
