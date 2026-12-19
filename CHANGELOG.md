@@ -1,0 +1,9 @@
+# aclarai-reasoning changelog
+
+## 0.2.0 · Coordinated beta
+
+- Added source-aware local comparison, uncertainty, counterevidence and abstention for reviewable syntheses.
+- Consolidated reusable Tier 2, concept and subject summary behavior with injected retrieval and completion. YAML template support is an extra.
+- Local inference quality depends on source context. Keep editorial review enabled.
+
+The package version is independent of the shared interface level, which remains at 1. Use the matching [coordinated release](https://github.com/robbiemu/aclarai/releases) and its exact dependency set in a fresh environment.

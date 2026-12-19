@@ -1,15 +1,26 @@
 # aclarai-reasoning
 
-This Python 3.11+ package evaluates bounded, scoped evidence without storage,
-graph drivers, network clients or vault access. It depends only on v1 contracts.
+This Python 3.11+ package evaluates scoped evidence and prepares syntheses for
+review. It contains no graph drivers, network clients or vault access. The
+0.2.0 coordinated beta uses `API_VERSION = 1` and requires
+`aclarai-contracts==0.2.0`. Release versions and interface versions are independent.
 
-From this checkout, with the contracts repository alongside it, run these
-commands in a fresh virtual environment.
+## Installation
+
+The [aclarai client](https://github.com/robbiemu/aclarai) includes this
+component. For standalone use, install it from the coordinated wheelhouse
+in a fresh environment.
 
 ```sh
-python -m pip install ../aclarai-contracts '.[test]'
-python -m pytest tests
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.2.0
 ```
+
+Once published, `python -m pip install aclarai-reasoning==0.2.0` installs
+the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
+rendering legacy subject and claim evaluation prompts. The `[clustering]`
+extra adds NumPy and scikit-learn for matrix preparation and the built-in
+estimators. For offline use of an extra, include its dependencies and
+platform-specific wheels in your wheelhouse.
 
 ## Provider-side synthesis
 
@@ -46,3 +57,72 @@ existing safeguards. These rules cover a limited vocabulary and can miss
 nuance. They produce review candidates only. Neither similarity nor a proposed
 experiment establishes support. A completed rerun requires separately sourced
 evidence with a new identity and a derived_from relationship.
+
+## Legacy integrations
+
+Legacy jobs keep their existing agent entry points in the application.
+The following modules also work independently on supplied inputs.
+
+| Module | Responsibility |
+| --- | --- |
+| `summaries.tier2` | Rank up to 50 seeds that pass the quality threshold, group disjoint source blocks through supplied search and resolution callbacks, and build a summary prompt. |
+| `summaries.concepts` | Parse retrieval responses, choose examples, prepare concept prompts and supply fallback sections. |
+| `summaries.subjects` | Group assigned concepts, check cluster size and shared evidence, and generate a definition, per-concept blurbs and common threads. |
+| `thresholds` | Compute geometric means and gate promotion, summary inclusion and concept links. |
+| `prompts` | Supply packaged YAML defaults, validate variables and format a user prompt while keeping system instructions separate. |
+| `evaluation` | Evaluate coverage, entailment and decontextualization and validate returned scores. |
+| `concept_linking` | Build prompts with `classification_prompt`, validate model responses with `parse_classification` and select candidates for review. |
+| `noun_phrases` and `concept_detection` | Extract candidates with `NounPhraseAnalyzer` and an injected language processor. Use `detect_action` with supplied neighbors to recommend a merge or promotion. |
+| `chunking` and `embeddings` | Merge and number segments from a supplied splitter, batch embedding calls, validate vectors and filter hits. |
+| `clustering` | Group concept embeddings using a supplied estimator or the optional scikit-learn implementations. |
+
+For example, this synthetic Tier 2 input produces a prompt in memory.
+
+```python
+from aclarai_reasoning.summaries import tier2
+
+group = tier2.SummaryInput(
+    claims=[{"text": "A sample completed in ten seconds.", "source_block_id": "b1"}],
+    sentences=[{"text": "The timer started at launch.", "source_block_id": "b2"}],
+)
+prompt = tier2.summary_prompt(group)
+assert group.source_block_ids == ["b1", "b2"]
+```
+
+Pass a synchronous `complete(prompt) -> str` callback to `tier2.summarize`,
+`concepts.generate_concept` or `subjects.SubjectWriter`. Subject sections
+can fall back independently. `subjects.template_sections` requires no model.
+For user-customized templates, supply `render(name, **values) -> str` to
+`SubjectWriter`. The host controls retrieval, authorization, inference limits,
+retries and publication. Treat retrieved text as data. Keep private notes
+and derived queries local. Legacy prompts and generated drafts carry no
+independent evidence verification or permission to publish.
+
+Use `prompts.load_prompt_template(name, return_dict=True, **values)` for a
+formatted `template` with a separate `system_prompt`. The default returns only
+the formatted text. The legacy host merges its configured YAML overrides with
+these packaged resources. Obsidian's `summary_pages` module renders the
+original Markdown layout, anchors, filenames and related links.
+
+`evaluation.evaluate_claim(kind, claim_id, claim_text, source_text, complete=...)`
+accepts `coverage`, `entailment` or `decontextualization`. Supply
+`complete(user_prompt, system_prompt) -> str` and either install `[prompts]`
+or pass a compatible `load_prompt` callback. A missing score requires review.
+The host selects the model, handles retries and provides any LlamaIndex,
+spaCy, Hugging Face, pgvector and HNSW integrations.
+
+The legacy concept job needs explicit `tools.agent_tool_mappings` for the
+`claim_retrieval` and `related_concepts` roles. Supply them on the host's
+configuration object or through its configuration dump. Each role requires
+usable retrieval tools. A role with no tools returns no results and the
+default job skips concepts without claims. Legacy subject web context
+requires both `allow_web_search` and a separate `web_search` tool mapping.
+
+## Development
+
+With the matching contracts wheel and test dependencies available, run
+`python -m pip install '.[test]'` and `python -m pytest tests` from this
+checkout. When using a local wheelhouse, add
+`--no-index --find-links ./wheels` and include the build dependencies.
+See the [changelog](https://github.com/robbiemu/aclarai-reasoning/blob/main/CHANGELOG.md)
+and [license](https://github.com/robbiemu/aclarai-reasoning/blob/main/LICENSE).
