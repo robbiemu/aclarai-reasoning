@@ -160,14 +160,16 @@ def parse(text: str, conditions: str = "") -> Frame | None:
     # A further sentence about untested alternatives limits the result. It
     # must never be read as the winning arm of the experiment.
     main = re.split(r"(?<=[.!?])\s+", " ".join(text.lower().split()))
-    if len(main) > 1 and all(
-        has(
-            r"untested|not tested|not studied|not evaluated|remain\w* (?:open|unknown)",
-            s,
-        )
+    # A neutral duration or setting after the limitation does not turn an
+    # untested comparator into a second result. Keep every disputed clause.
+    limitation = (
+        r"untested|not tested|not studied|not evaluated|remain\w* (?:open|unknown)"
+    )
+    main = main[:1] + [
+        s
         for s in main[1:]
-    ):
-        main = main[:1]
+        if not has(limitation, s) or not context_only(re.sub(limitation, "", s))
+    ]
     body = " ".join(main)
     strategies = _matches(_STRATEGIES, body)
     measures = _matches(_MEASURES, body)
