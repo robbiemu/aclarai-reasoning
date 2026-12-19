@@ -40,7 +40,11 @@ _STRATEGIES = {
     "parallel": r"parallel|concurrent|simultaneous",
 }
 
-_NEGATIVE = r"not|never|neither|no|couldn['’]t|didn['’]t|failed to|worse|inferior|lost|underperform\w*|hurt|degraded|disproved|withdraw\w*|withdrew|invalidat\w*|rescinded|recant\w*|disavow\w*|retract\w*|ineffective|contradict\w*|refute\w*|reversed"
+_DISPUTED = r"invalid\w*|cancell?ed|withdraw\w*|withdrew|rescinded|recant\w*|disavow\w*|retract\w*|disput\w*|inaccurate|unreliable|refut\w*|disprov\w*|debunk\w*|untrue|fabricated|reversed"
+_NEGATIVE = (
+    _DISPUTED
+    + r"|not|never|neither|no|couldn['’]t|didn['’]t|failed to|worse|inferior|lost|underperform\w*|hurt|degraded|ineffective|contradict\w*"
+)
 _SPECULATIVE = r"might|may|would|could|should|can|if|hypothesi[sz]\w*|expect\w*|plan\w*|promise\w*|predict\w*|uncertain|unknown|inconclusive|unclear|unconfirmed|suggest\w*|propos\w*|aim\w*|theor\w*|whether|will|perhaps|possibly|potential\w*|likely|assum\w*|designed to"
 _BENEFIT = r"improv\w*|better|benefit\w*|preserv\w*|maintain\w*|sustain\w*|favou?r(?:ed|s)?|outperform\w*|beat|won|superior|excel\w*|lead|led|best|held|kept|stayed|remained|prevent\w*|avoid\w*"
 _HIGH = r"higher|more|greater|boost\w*|increas\w*|rais\w*|fastest|faster|maximi[sz]\w*|gain\w*|exceed\w*|outpac\w*|doubl\w*|rose|lifted"
@@ -114,6 +118,11 @@ class Frame:
         return self.measure, self.stress
 
 
+def disputed_result(text: str, conditions: str = "") -> bool:
+    """Invalidation does not establish a result for the other treatment."""
+    return has(_DISPUTED, text) or has(_DISPUTED, conditions)
+
+
 def context_only(text: str) -> bool:
     """A neutral detail can qualify a trial. Competing findings need assessment."""
     cues = (
@@ -122,7 +131,7 @@ def context_only(text: str) -> bool:
         _HIGH,
         _LOW,
         _BENEFIT,
-        r"conflict\w*|inconsisten\w*|disput\w*|incorrect|mislead\w*|wrong|bias\w*|inaccurate|unreliable|correction|untrue|artifact\w*|invalid|failed",
+        r"conflict\w*|inconsisten\w*|incorrect|mislead\w*|wrong|bias\w*|correction|artifact\w*|failed",
     )
     return "?" not in text and not any(has(pattern, text) for pattern in cues)
 
@@ -155,7 +164,7 @@ def _action(text: str, phrase: str) -> str:
 
 def parse(text: str, conditions: str = "") -> Frame | None:
     """Parse a single proposition with optional separately attributed context."""
-    if len(text) + len(conditions) > 4000:
+    if len(text) + len(conditions) > 4000 or disputed_result(text, conditions):
         return None
     # A further sentence about untested alternatives limits the result. It
     # must never be read as the winning arm of the experiment.

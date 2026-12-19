@@ -4,7 +4,6 @@ from dataclasses import replace
 
 import pytest
 from aclarai_contracts import Evidence, Ref, Scope, Status
-
 from aclarai_reasoning import originals, synthesize
 
 SCOPE = Scope("provider", "synthetic", ("permitted",))
@@ -15,7 +14,7 @@ A = Evidence(
     tags=("permitted", "extra"),
 )
 B = replace(A, ref=Ref(SCOPE, "other", "other", "456"))
-O = Evidence(
+OBSERVATION = Evidence(
     Ref(SCOPE, "document", "combined", "246"),
     "The observation summarizes both.",
     tags=SCOPE.tags,
@@ -25,8 +24,8 @@ O = Evidence(
 
 
 def test_preserve_independent_backing_units():
-    assert originals((O, A, B, A)).items == (A, B)
-    pages = synthesize((O, A, B, A), group_id="current")
+    assert originals((OBSERVATION, A, B, A)).items == (A, B)
+    pages = synthesize((OBSERVATION, A, B, A), group_id="current")
     assert pages == synthesize((B, A), group_id="current")
     assert {p.kind for p in pages} == {"synthesis", "topic", "concept", "subject"}
     for p in pages:
@@ -40,8 +39,8 @@ def test_preserve_independent_backing_units():
 
 def test_invalid_sources():
     invalid = [
-        ((O, A), Status.INCOMPLETE),
-        ((replace(O, sources=(O.ref,)),), Status.INCOMPLETE),
+        ((OBSERVATION, A), Status.INCOMPLETE),
+        ((replace(OBSERVATION, sources=(OBSERVATION.ref,)),), Status.INCOMPLETE),
         ((replace(A, valid=False),), Status.STALE),
         ((A, replace(A, ref=replace(A.ref, revision="2"))), Status.STALE),
         ((replace(A, tags=()),), Status.DENIED),
@@ -162,6 +161,40 @@ def test_context_qualifies_an_existing_mechanism():
     assert concept.title == "Selection bias" and event.text in concept.body
 
 
+@pytest.mark.parametrize(
+    "followup, corroborates",
+    [
+        (
+            "The missing forms belonged to the required sample. Excluding them was incorrect.",
+            True,
+        ),
+        ("An audit confirmed the omitted forms were part of the expected set.", True),
+        ("The missing forms did not belong to the required sample.", False),
+        ("The missing forms might have been members of the expected sample.", False),
+        ("The account that forms were omitted was incorrect.", False),
+        ("The omitted deliveries were part of the required shipment.", False),
+        (
+            "The omitted forms were part of the required sample, but that finding was retracted.",
+            False,
+        ),
+    ],
+)
+def test_population_membership_is_not_a_second_outcome(followup, corroborates):
+    event = replace(
+        A, text="The report looked positive because missing forms were ignored."
+    )
+    audit = replace(A, ref=replace(A.ref, unit_id="earlier"), text=followup)
+    pages = synthesize((audit, event))
+    assert pages == synthesize((event, audit))
+    assert all(p.citations == (audit.ref, event.ref) for p in pages)
+    assert ("belonged in the count" in pages[0].body) == corroborates
+    if corroborates:
+        assert [p.id for p in pages] == [p.id for p in synthesize((event,))]
+        (concept,) = [p for p in pages if p.kind == "concept"]
+        assert concept.title == "Selection bias" and event.text in concept.body
+        assert followup in pages[0].body
+
+
 def test_explicit_subject_in_other_domains():
     record = replace(
         A, text="The cedar canopy provides shelter for migrating birds.", conditions=""
@@ -186,7 +219,7 @@ def test_disputed_population_explanation(finding):
     )
     audit = replace(A, ref=replace(A.ref, unit_id="z"), text=finding)
 
-    def forbidden(prompt):
+    def forbidden(_prompt):
         pytest.fail("A disputed explanation reached interpretation")
 
     pages = synthesize((initial, audit), model=forbidden)

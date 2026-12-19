@@ -10,8 +10,13 @@ from dataclasses import dataclass
 from aclarai_contracts import Evidence, Page, Status, to_dict
 
 from .evidence import originals
-from .frames import context_only, has, parse
-from .population import biased_observation, contested_sources, disputes_omission
+from .frames import context_only, disputed_result, has, parse
+from .population import (
+    biased_observation,
+    confirms_membership,
+    contested_sources,
+    disputes_omission,
+)
 
 Model = Callable[[str], str]
 
@@ -196,14 +201,28 @@ def _analyze(items: tuple[Evidence, ...]) -> tuple[str, str, str, Reading]:
                 f"Repeat each approach against the same control and measure {first.measure}.",
             ),
         )
-    incidents = {e.ref for e in items if biased_observation(e.text)}
-    if incidents and all(e.ref in incidents or context_only(e.text) for e in items):
+    incidents = tuple(e for e in items if biased_observation(e.text))
+    reports = {e.ref for e in incidents}
+    membership = {
+        e.ref
+        for e in items
+        if incidents and e.ref not in reports and confirms_membership(e, incidents)
+    }
+    if incidents and all(
+        e.ref in reports or e.ref in membership or context_only(e.text) for e in items
+    ):
+        mechanism = (
+            "The missing inputs belonged in the count. Excluding them makes a favorable result "
+            "describe only the inputs that arrived."
+            if membership
+            else "An aggregate can look healthy when it includes only inputs that arrived. The missing inputs never enter its denominator."
+        )
         return (
             "Decisions with missing data",
             "Selection bias",
             "Can silence look like success?",
             Reading(
-                "An aggregate can look healthy when it includes only inputs that arrived. The missing inputs never enter its denominator.",
+                mechanism,
                 "An independent check against the expected population could catch the omission.",
                 "Withhold a required input and check whether the decision is blocked until it arrives.",
             ),
@@ -300,6 +319,15 @@ def synthesize(
             "The reported outcome alone cannot identify its cause.",
             "Reconcile the expected inputs with the recorded count and check how the result was presented.",
         )
+    elif any(disputed_result(e.text, e.conditions) for e in items):
+        subject = "Reliability of the reported result"
+        concept = "Evidence correction"
+        question = "Which observations can still support the claim?"
+        reading = Reading(
+            "The source calls the result into question. A comparison based on it would be premature.",
+            "The extent of the problem remains uncertain.",
+            "Check the original observations against the correction and repeat the affected measurements.",
+        )
     else:
         subject, concept, question, reading = _analyze(items)
         if not subject:
@@ -324,7 +352,7 @@ def synthesize(
     # Keep the source of the interpretation as the concept example even
     # when another unit sorts first by identifier. Citation order stays fixed.
     ordered = sorted(
-        items, key=lambda e: context_only(e.text) and not biased_observation(e.text)
+        items, key=lambda e: (not biased_observation(e.text), context_only(e.text))
     )
     if disputed:
         # Show the counterevidence before the original claim.

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from aclarai_contracts import Evidence, Passage
 
-from .frames import Frame, parse, unresolved_contrast
+from .frames import Frame, disputed_result, parse, unresolved_contrast
 from .population import biased_observation, contested_sources, exposure_risk, safeguard
 
 
@@ -47,7 +47,13 @@ def compare(
             trials[frame.strategy].append((frame, p))
 
     measured = defaultdict(list)
+    disputed = {
+        e.ref.source_id for e in evidence if disputed_result(e.text, e.conditions)
+    }
     for e in evidence:
+        if e.ref.source_id in disputed:
+            unresolved.append(e.text)
+            continue
         frame = parse(e.text, e.conditions)
         if frame:
             measured[frame.scope].append((frame, e))

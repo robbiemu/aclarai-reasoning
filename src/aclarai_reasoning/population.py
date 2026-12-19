@@ -4,7 +4,7 @@ import re
 
 from aclarai_contracts import Evidence
 
-from .frames import has
+from .frames import context_only, disputed_result, has
 
 _ABSENT = r"absen\w*|missing|silent|non[- ]?respond\w*|unreported|offline|unreachable|(?:ceas\w*|stop\w*|quit) (?:transmitt|report|respond|send|emit|communicat|return)\w*|never (?:arriv|report|respond|ran|return|complet|submit)\w*|not (?:received|submitted|reported|present|run|started|returned)|no (?:response|report|signal|result|return|submission|data)|skipped|timed out|incomplete|outstanding|unanswered|disappear\w*|lost|unsubmitted|unavailable|timeouts?|unreturned"
 _OMIT = r"omit\w*|ignor\w*|overlook\w*|discard\w*|exclude\w*|filter\w*|missed|dropp?ed|not (?:be |being )?(?:counted|included|considered|in (?:the|its) total)|left out|vanish\w*|skip\w*|outside|hidd?en|hid"
@@ -74,8 +74,58 @@ def contested_sources(items: tuple[Evidence, ...]) -> set[str]:
     return {
         e.ref.source_id
         for e in items
-        if e.ref.source_id in accounts and disputes_omission(e.text)
+        if e.ref.source_id in accounts
+        and (disputes_omission(e.text) or disputed_result(e.text, e.conditions))
     }
+
+
+def confirms_membership(detail: Evidence, incidents: tuple[Evidence, ...]) -> bool:
+    """Match an explicit eligibility finding to the population of a reported omission."""
+    text = detail.text
+    # An assessment of the decision to exclude an input differs from a
+    # correction to the finding that the input was excluded in the first place.
+    qualified = re.sub(
+        r"\b(?:omitting|excluding|ignoring|skipping|discarding) (?:them|it) "
+        r"(?:was|is) (?:incorrect|wrong)\b",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    qualified = re.sub(r"\bthe expected (?=\w)", "the required ", qualified, flags=re.I)
+    if (
+        len(text) > 4000
+        or not context_only(qualified)
+        or has(_HYPOTHETICAL + "|" + _NEGATED + r"|denied|unconfirmed|ineligible", text)
+        or disputes_omission(text)
+    ):
+        return False
+
+    # Require the same missing/omitted object, not just the same document.
+    def population(sentence):
+        return set(
+            re.findall(
+                r"\b(?:(?:excluded|omitted|ignored|skipped)(?: (?:missing|absent|silent|unreported))?|missing|absent|silent|unreported)"
+                r"\s+([\w-]+)\b",
+                sentence.casefold(),
+            )
+        )
+
+    objects = set().union(
+        *(
+            population(event.text)
+            for event in incidents
+            if event.ref.source_id == detail.ref.source_id
+        )
+    )
+    return any(
+        objects & population(sentence)
+        and has(
+            r"(?:belong(?:s|ed)? to|part of|members? of|listed (?:in|on)) "
+            r"(?:the |an? )?(?:required|expected|eligible|mandatory|target)",
+            sentence,
+        )
+        for sentence in re.split(r"[.!?|\n]", text)
+    )
 
 
 def exposure_risk(text: str) -> str | None:
