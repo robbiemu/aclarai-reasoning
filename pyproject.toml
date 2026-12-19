@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aclarai-reasoning"
+version = "0.2.0"
+description = "Traceable syntheses, evidence comparisons and conservative knowledge summaries."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LGPL-3.0-only"
+license-files = ["LICENSE", "COPYING", "NOTICE"]
+authors = [{name = "aclarai contributors"}]
+keywords = ["aclarai", "knowledge-management", "evidence"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Topic :: Text Processing",
+]
+dependencies = ["aclarai-contracts==0.2.0"]
+
+[project.urls]
+Homepage = "https://github.com/robbiemu/aclarai"
+Source = "https://github.com/robbiemu/aclarai-reasoning"
+Issues = "https://github.com/robbiemu/aclarai-reasoning/issues"
+Changelog = "https://github.com/robbiemu/aclarai-reasoning/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+clustering = ["numpy>=1.24", "scikit-learn>=1.7.0"]
+prompts = ["PyYAML>=6,<7"]
+test = ["pytest>=8", "PyYAML>=6,<7"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aclarai_reasoning"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/aclarai_reasoning", "/tests", "/README.md", "/CHANGELOG.md", "/LICENSE", "/COPYING", "/NOTICE", "/pyproject.toml"]
+exclude = ["**/__pycache__", "*.pyc", "**/.DS_Store"]
