@@ -2,7 +2,7 @@
 
 This Python 3.11+ package evaluates scoped evidence and prepares syntheses for
 review. It contains no graph drivers, network clients or vault access. The
-0.2.0 coordinated beta uses `API_VERSION = 1` and requires
+0.2.1 coordinated beta uses `API_VERSION = 1` and requires
 `aclarai-contracts==0.2.0`. Release versions and interface versions are independent.
 
 ## Installation
@@ -12,10 +12,10 @@ component. For standalone use, install it from the coordinated wheelhouse
 in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.2.0
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.2.1
 ```
 
-Once published, `python -m pip install aclarai-reasoning==0.2.0` installs
+Once published, `python -m pip install aclarai-reasoning==0.2.1` installs
 the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
 rendering legacy subject and claim evaluation prompts. The `[clustering]`
 extra adds NumPy and scikit-learn for matrix preparation and the built-in
