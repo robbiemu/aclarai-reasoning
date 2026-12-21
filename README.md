@@ -1,9 +1,8 @@
 # aclarai-reasoning
 
-This Python 3.11+ package evaluates scoped evidence and prepares syntheses for
-review. It contains no graph drivers, network clients or vault access. The
-0.2.0 coordinated beta uses `API_VERSION = 1` and requires
-`aclarai-contracts==0.2.0`. Release versions and interface versions are independent.
+This Python 3.11+ library selects attributed excerpts, connects related chats and prepares evidence syntheses for review. It contains no graph drivers, network clients or vault access. The
+0.4.1 coordinated beta uses `API_VERSION = 1` and requires
+`aclarai-contracts==0.4.0`. Release versions and interface versions are independent.
 
 ## Installation
 
@@ -12,17 +11,54 @@ component. For standalone use, install it from the coordinated wheelhouse
 in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.2.0
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.1
 ```
 
-Once published, `python -m pip install aclarai-reasoning==0.2.0` installs
+Once published, `python -m pip install aclarai-reasoning==0.4.1` installs
 the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
 rendering legacy subject and claim evaluation prompts. The `[clustering]`
 extra adds NumPy and scikit-learn for matrix preparation and the built-in
 estimators. For offline use of an extra, include its dependencies and
 platform-specific wheels in your wheelhouse.
 
-## Provider-side synthesis
+## Link related chats locally
+
+Pass `summarize_chats` a tuple of distinct conversation documents from `aclarai_import.parse_chats` in one local scope. The client includes both packages. The following standalone example needs only the reasoning package and its contracts dependency.
+
+```python
+from aclarai_contracts import Document, Passage, Ref, Scope
+from aclarai_reasoning import summarize_chats
+
+scope = Scope("chats", "local")
+text = "We chose the west lawn."
+turn = Passage("site", "r1", text, 0, len(text), "Site", "user")
+doc = Document(Ref(scope, "site", "doc", "r1"), "conversation", (turn,))
+(digest,) = summarize_chats((doc,))
+assert digest.highlights[0].resolve(doc) == text
+assert not digest.connections  # A shared topic requires at least two chats.
+```
+
+A digest keeps up to four excerpts. It includes the opening passage and ranks other turns by speaker coverage, title wording, specific details and English cues for decisions or corrections. Shared phrases and longer words can connect different conversations. Each connection points to its actual wording. Matching is literal and can miss paraphrases or suggest unrelated chats. The library makes no model calls for this workflow.
+
+## Write summaries, concepts and subjects
+
+Continue from the digest above. The writer reads the underlying turns, including relevant sentences outside the digest. Each `Page` carries revision-bound citations and unresolved links. Pass the entire set to the Markdown publisher with the same digests.
+
+```python
+from aclarai_reasoning import synthesize_chats
+
+pages = synthesize_chats((digest,))
+assert {p.kind for p in pages} == {"synthesis", "concept", "subject"}
+assert any(p.title == "West lawn" for p in pages)
+```
+
+Tier 2 summaries separate proposals, decisions, reported results and corrections. Tier 3 concepts collect examples and point back to the summaries. Subjects explain what the concepts have in common. English rules can miss paraphrases or conflate meanings. Sparse chats may have no higher tiers. Always check the original turns.
+
+For optional writing, `write_chats(digests, pages, complete=writer, limit=5)` preflights the whole set and requests one paragraph per page. Choose a limit you are prepared to pay for. The callback receives titles and attributed source text. The writer processes all higher-tier pages in one request to the library. Each page requires 1–24 cited passages and at most 12,000 UTF-8 bytes of input JSON. Each reply must be a JSON string of at most 4,096 characters containing 15–1,400 characters of plain prose in `text` and every one-based passage index exactly once in `sources`. Treat the output as unverified. For a private preview and explicit approval, use `aclarai.synthesis.prepare_draft` in the matching host.
+
+## Synthesis from verified reader evidence
+
+Use `consolidate_references(evidence, groups)` after preparing every group with `synthesize` in one verified inventory. Supply unresolved pages and each verified native Page as its own one-element group. The result preserves source summaries and native Pages and brings matching concepts and subjects together. An observation that cites existing facts adds no independent support. Resolve every generated link against this complete result before publication.
 
 Call `synthesize(evidence, group_id="stable-topic")` on one related set of
 current, provider-verified records. For a single source, omit the group ID.

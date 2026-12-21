@@ -3,7 +3,11 @@
 from aclarai_contracts import API_VERSION
 
 from .assessment import Comparison, Risk, compare, risks
+from .chats import summarize_chats
+from .drafts import write_chats
 from .evidence import observation_support, originals
+from .library import synthesize_chats
+from .references import consolidate_references
 from .synthesis import synthesize
 
 __all__ = [
@@ -11,8 +15,12 @@ __all__ = [
     "Comparison",
     "Risk",
     "compare",
+    "consolidate_references",
     "observation_support",
     "originals",
     "risks",
+    "summarize_chats",
     "synthesize",
+    "synthesize_chats",
+    "write_chats",
 ]

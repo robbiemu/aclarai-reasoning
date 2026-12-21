@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from aclarai_contracts import Evidence, Page, Status, to_dict
 
 from .evidence import originals
-from .frames import context_only, disputed_result, has, parse
+from .frames import _NEGATIVE, context_only, disputed_result, has, parse
 from .population import (
     biased_observation,
     confirms_membership,
@@ -80,11 +80,70 @@ def _plain(text: str) -> str:
     return re.sub(r"[\[\]<>|\x60\\*_#~$^\x00-\x1f]", " ", clean)
 
 
-def _excerpt(item: Evidence) -> str:
+def _excerpt(item: Evidence, *, keep_measurements: bool = False) -> str:
     body = _plain(item.text)
     if item.conditions and item.conditions.lower() not in body.lower():
         body += " (" + _plain(item.conditions) + ")"
-    return body if len(body) < 380 else body[:375].rsplit(" ", 1)[0] + "…"
+    # Keep a rate and its setting together rather than silently clipping the
+    # denominator or dropping the conditions from a longer source statement.
+    if len(body) < 380:
+        return body
+    if keep_measurements and (item.conditions or re.search(r"\d", body)):
+        return body if len(body) <= 4000 else body[:4000].rsplit(" ", 1)[0] + "…"
+    return body[:375].rsplit(" ", 1)[0] + "…"
+
+
+def _tentative(item: Evidence) -> bool:
+    """A number in a prediction, question or test protocol is not a result."""
+    text = " ".join((item.text + " " + item.conditions).split())
+    return (
+        "?" in text
+        or has(
+            r"might|may|would|could|should|can|will|whether|if|perhaps|possibly|likely|"
+            r"possible|potential|plausible|hypothe\w*|speculat\w*|suggest\w*|suspect\w*|"
+            r"predict\w*|forecast\w*|projected|anticipated|assum\w*|"
+            r"propos\w*|plan(?:s|ned|ning)?|intend\w*|scheduled|designed to|"
+            r"expected to|expect(?:s|ed)? that|aims? to|next (?:step|trial|run)|"
+            r"no (?:results?|measurements?|outcomes?|data) "
+            r"(?:(?:are|were|have|has|been|was|is) )*(?:yet|available|recorded|reported|collected)",
+            text,
+        )
+        or re.match(
+            r"(?:compare|repeat|rerun|measure|evaluate|investigate|verify|vary|"
+            r"collect|try|run (?:a|the|another)|test whether)\b",
+            text,
+            re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+def _example_rank(item: Evidence) -> int:
+    """Select source examples only. No score establishes a causal relationship."""
+    text = item.text
+    if disputed_result(text, item.conditions):
+        return 0
+    if biased_observation(text):
+        return 1
+    if has(_NEGATIVE, text):
+        return 2
+    if has(
+        r"constant|unchanged|held (?:at|steady)|kept at|fixed at|set to|same in", text
+    ):
+        return 6
+    # Rates, counts with denominators and percentages carry their own scale.
+    if re.search(
+        r"\d\b\s*(?:%|(?:[\w-]+\s+){0,3}(?:/|(?:per|out of|of|in)\s+)\s*\d)",
+        text,
+        re.IGNORECASE,
+    ):
+        return 3
+    if not context_only(text) or (
+        re.search(r"\d", text)
+        and has(r"measured|recorded|counted|observed|logged|yielded|produced", text)
+    ):
+        return 4
+    return 5 if re.search(r"\d", text) else 6
 
 
 def _theme(items: tuple[Evidence, ...]) -> str:
@@ -351,9 +410,15 @@ def synthesize(
 
     # Keep the source of the interpretation as the concept example even
     # when another unit sorts first by identifier. Citation order stays fixed.
-    ordered = sorted(
-        items, key=lambda e: (not biased_observation(e.text), context_only(e.text))
-    )
+    # Never discard a correction because the source hedged its wording.
+    reported = [
+        e
+        for e in items
+        if not _tentative(e)
+        or disputed_result(e.text, e.conditions)
+        or (e.ref.source_id in disputed and disputes_omission(e.text))
+    ]
+    ordered = sorted(reported, key=_example_rank) if reported else list(items)
     if disputed:
         # Show the counterevidence before the original claim.
         ordered.sort(
@@ -362,11 +427,15 @@ def synthesize(
                 not disputes_omission(e.text),
             )
         )
-    examples = list(dict.fromkeys(_excerpt(e) for e in ordered))
+    examples = list(dict.fromkeys(_excerpt(e, keep_measurements=True) for e in ordered))
     observation = " ".join(f"“{x}”" for x in examples[:2])
     if len(examples) > 2:
         observation += f" (Excerpts from {len(examples)} distinct statements.)"
-    basis = link("synthesis", "observations and interpretation")
+    if not reported or any(_tentative(e) for e in ordered[:2]):
+        heading, label = "Source statements", "source statements and interpretation"
+    else:
+        heading, label = "Observed", "observations and interpretation"
+    basis = link("synthesis", label)
     topic = link("topic", question)
     reference = link("subject", subject)
     insight, limits, test = reading.interpretation, reading.uncertainty, reading.test
@@ -375,7 +444,7 @@ def synthesize(
         page(
             "synthesis",
             f"Evidence on {subject}",
-            f"### Observed\n\n{observation}\n\n### Interpretation\n\n{insight} {limits}\n\n"
+            f"### {heading}\n\n{observation}\n\n### Interpretation\n\n{insight} {limits}\n\n"
             f"### Proposed test\n\n{test}\n\n{reference} · {topic}",
         ),
         page(

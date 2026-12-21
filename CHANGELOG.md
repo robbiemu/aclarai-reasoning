@@ -1,5 +1,21 @@
 # aclarai-reasoning changelog
 
+## 0.4.1 · Restored higher-tier documentation
+
+- Build Tier 2 summaries and Tier 3 concept and subject pages directly from attributed conversations. Preserve exact citations, separate conflicting definitions and compare reported outcomes.
+- Consolidate verified reader groups without treating observations as independent evidence. Keep source syntheses and stock Pages addressable.
+- Allow an explicit, bounded writing callback for additional chat prose. No model runs by default.
+
+## 0.4.0 · Linked chat digests
+
+- Select attributed passages from distinct turns and link recurring wording across chats with exact offsets. This local path needs no model or reader.
+- Retain the evidence synthesis and comparison APIs and pin contracts 0.4.0.
+
+## 0.2.1 · Observation excerpts
+
+- Prefer reported measurements and their conditions when presenting the observed comparison. Keep proposals and speculative explanations distinct from recorded outcomes.
+- Preserve the complete citation set and model input when selecting excerpts.
+
 ## 0.2.0 · Coordinated beta
 
 - Added source-aware local comparison, uncertainty, counterevidence and abstention for reviewable syntheses.
