@@ -86,6 +86,24 @@ def test_preserve_two_meanings_and_do_not_invent_a_concept_for_small_talk():
     )
 
 
+def test_mixed_results_may_depend_on_the_test_conditions():
+    contrary = OTHER.replace("improved", "did not improve")
+    pages = synthesize_chats(
+        from_text(
+            RESULT,
+            contrary,
+            "Fixed retries improved throughput under normal conditions.",
+        )
+    )
+    selected = [p for p in pages if p.title in ("Adaptive retries", "Retry strategies")]
+    assert len(selected) == 3
+    for p in selected:
+        assert "no such benefit during sustained failures" in p.body
+        assert "disagree" not in p.body and "both results could hold" in p.body
+    matched = synthesize_chats(from_text(OTHER, contrary))
+    assert "disagree" in next(p.body for p in matched if p.kind == "synthesis")
+
+
 def test_specific_concept_examples_stay_with_the_relevant_exchange():
     chats = summarize_chats(
         (

@@ -127,11 +127,10 @@ def comparison(points: Iterable[Point]) -> str:
     records = list(points)
     if any(p.kind == "correction" for p in records):
         return "A correction changes how the earlier account can be used. Check the revised statement before relying on the original conclusion."
-    trials = [
-        p.frame
-        for p in records
-        if p.frame and p.kind == "finding" and not p.frame.hypothesis
+    reports = [
+        p for p in records if p.frame and p.kind == "finding" and not p.frame.hypothesis
     ]
+    trials = [p.frame for p in reports if p.frame]
     if not trials:
         return ""
     measures = list(dict.fromkeys(f.measure for f in trials))
@@ -152,14 +151,23 @@ def comparison(points: Iterable[Point]) -> str:
             "The outcomes or conditions differ. A fair comparison would test each approach under the same conditions and measure the same outcome."
         )
     scope = f"{measures[0]} under {conditions[0]}"
-    directions = {f.direction for f in trials}
-    if 1 in directions and -1 in directions:
-        return f"The reports disagree about the benefit for {scope}. Check the conditions and baselines before combining the results."
     treatments = list(dict.fromkeys(f.phrase for f in trials))
     if len(treatments) > 1:
         return f"The reports cover {joined(treatments)}. A direct comparison would need matched trials of {scope}."
+    directions = {f.direction for f in trials}
+    if 1 in directions and -1 in directions:
+        positive = _settings([p for p in reports if p.frame and p.frame.direction == 1])
+        contrary = _settings(
+            [p for p in reports if p.frame and p.frame.direction == -1]
+        )
+        if positive and contrary and set(positive).isdisjoint(contrary):
+            return (
+                f"The reports describe better {measures[0]} with {treatments[0]} during {joined(positive)}. "
+                f"They show no such benefit during {joined(contrary)}. "
+                "The conditions differ, so both results could hold."
+            )
+        return f"The reports disagree about the benefit for {scope}. Check the conditions and baselines before combining the results."
     if directions == {1}:
-        reports = [p for p in records if p.frame and p.kind == "finding"]
         several = len({p.ref.source_id for p in reports}) > 1
         # Keep explicit differences in the tested conditions. A reference
         # to a trial in a chat is not proof that it was independently repeated.

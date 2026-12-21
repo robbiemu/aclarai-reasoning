@@ -7,10 +7,20 @@ from collections.abc import Iterable
 
 from aclarai_contracts import ChatDigest, Page, Ref
 
-from .themes import Discussion, Point, clean, discussions, identity, key, mentions
+from .themes import (
+    Discussion,
+    Point,
+    clean,
+    discussions,
+    identity,
+    joined,
+    key,
+    mentions,
+)
 from .writing import (
     Note,
     account,
+    comparison,
     context,
     link,
     quote,
@@ -126,6 +136,13 @@ def _subject(name: str, groups: list[Discussion]) -> Page:
         )
     elif focus:
         note.blocks.append(account(focus) + " " + note.cite([focus]))
+    elif len(groups) > 1 and all(
+        any(p.frame and p.kind == "finding" for p in g.points) for g in groups
+    ):
+        note.blocks.append(
+            f"The reports examine {joined(g.name for g in groups)}. The outcome and the test conditions matter when comparing their findings. "
+            + note.cite(strongest(g.points, 1)[0] for g in groups)
+        )
     else:
         note.blocks.append(account(best) + " " + note.cite([best]))
     note.blocks.append("## Included concepts")
@@ -140,7 +157,11 @@ def _subject(name: str, groups: list[Discussion]) -> Page:
         ):
             text, example = account(focus), [focus]
         else:
-            text, example = context(term, _about(term, related))
+            local = _about(term, related)
+            if len(groups) > 1 and (description := comparison(local)):
+                text, example = description, support(local, 5)
+            else:
+                text, example = context(term, local)
         blurbs.append(
             "- " + _reference("concept", term) + " — " + text + " " + note.cite(example)
         )
