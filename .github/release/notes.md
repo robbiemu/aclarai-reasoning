@@ -1,5 +1,10 @@
 # aclarai-reasoning changelog
 
+## 0.4.0 · Linked chat digests
+
+- Select attributed passages from distinct turns and link recurring wording across chats with exact offsets. This local path needs no model or reader.
+- Retain the evidence synthesis and comparison APIs and pin contracts 0.4.0.
+
 ## 0.2.1 · Observation excerpts
 
 - Prefer reported measurements and their conditions when presenting the observed comparison. Keep proposals and speculative explanations distinct from recorded outcomes.

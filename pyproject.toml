@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aclarai-reasoning"
-version = "0.2.1"
+version = "0.4.0"
 description = "Traceable syntheses, evidence comparisons and conservative knowledge summaries."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,7 +19,7 @@ classifiers = [
     "Operating System :: MacOS",
     "Topic :: Text Processing",
 ]
-dependencies = ["aclarai-contracts==0.2.0"]
+dependencies = ["aclarai-contracts==0.4.0"]
 
 [project.urls]
 Homepage = "https://github.com/robbiemu/aclarai"

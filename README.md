@@ -1,9 +1,8 @@
 # aclarai-reasoning
 
-This Python 3.11+ package evaluates scoped evidence and prepares syntheses for
-review. It contains no graph drivers, network clients or vault access. The
-0.2.1 coordinated beta uses `API_VERSION = 1` and requires
-`aclarai-contracts==0.2.0`. Release versions and interface versions are independent.
+This Python 3.11+ library selects attributed excerpts, connects related chats and prepares evidence syntheses for review. It contains no graph drivers, network clients or vault access. The
+0.4.0 coordinated beta uses `API_VERSION = 1` and requires
+`aclarai-contracts==0.4.0`. Release versions and interface versions are independent.
 
 ## Installation
 
@@ -12,17 +11,36 @@ component. For standalone use, install it from the coordinated wheelhouse
 in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.2.1
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.0
 ```
 
-Once published, `python -m pip install aclarai-reasoning==0.2.1` installs
+Once published, `python -m pip install aclarai-reasoning==0.4.0` installs
 the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
 rendering legacy subject and claim evaluation prompts. The `[clustering]`
 extra adds NumPy and scikit-learn for matrix preparation and the built-in
 estimators. For offline use of an extra, include its dependencies and
 platform-specific wheels in your wheelhouse.
 
-## Provider-side synthesis
+## Link related chats locally
+
+Pass `summarize_chats` a tuple of distinct conversation documents from `aclarai_import.parse_chats` in one local scope. The client includes both packages. The following standalone example needs only the reasoning package and its contracts dependency.
+
+```python
+from aclarai_contracts import Document, Passage, Ref, Scope
+from aclarai_reasoning import summarize_chats
+
+scope = Scope("chats", "local")
+text = "We chose the west lawn."
+turn = Passage("site", "r1", text, 0, len(text), "Site", "user")
+doc = Document(Ref(scope, "site", "doc", "r1"), "conversation", (turn,))
+digest, = summarize_chats((doc,))
+assert digest.highlights[0].resolve(doc) == text
+assert not digest.connections  # A shared topic requires at least two chats.
+```
+
+A digest keeps up to four excerpts. It includes the opening passage and ranks other turns by speaker coverage, title wording, specific details and English cues for decisions or corrections. Shared phrases and longer words can connect different conversations. Each connection points to its actual wording. Matching is literal and can miss paraphrases or suggest unrelated chats. The library makes no model calls for this workflow.
+
+## Synthesis from verified reader evidence
 
 Call `synthesize(evidence, group_id="stable-topic")` on one related set of
 current, provider-verified records. For a single source, omit the group ID.
