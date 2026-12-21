@@ -51,6 +51,16 @@ _DECISION = re.compile(
 )
 _CORRECTION = r"correction|corrected|actually|retract\w*|supersed\w*|no longer|instead of|revers\w+|rolled back|mistaken|discarded"
 _OBSERVATION = r"measured|observed|found|reported|confirmed|improved|dropped|rose|reduced|increased|fell|failed|tested|tried|took|cut|saved|recorded|weighed|worked|did not|didn.t|no improvement|resolved|completed|reached|passed|unable to|succeeded"
+_MISSING = (
+    r"(?:never|not|(?:did|has|have|had|was|were|is|are)n['’]t)(?: yet)?(?: been)? "
+    r"(?:test(?:ed)?|measured?|check(?:ed)?|verif(?:y|ied)|assess(?:ed)?|evaluated?)"
+    r"|untested|unmeasured"
+    r"|(?:results?|measurements?) (?:is|are|remain|remains) (?:still )?(?:pending|unavailable|unknown)"
+    r"|(?:do not|don['’]t|did not|didn['’]t) (?:yet )?have (?:the |any )?(?:results?|measurements?)"
+)
+_COUNT = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+_RATIO = re.compile(rf"\b(?:none|{_COUNT}) (?:out )?of {_COUNT}\b", re.IGNORECASE)
+REPORT_KINDS = frozenset({"finding", "decision", "correction", "gap"})
 _PROPOSAL = r"propos\w*|suggest\w*|recommend\w*|could|try|might|should|plan to|want to|would|let.s|consider|intend to|will"
 _ASSISTANT = {"assistant", "ai", "bot", "chatgpt", "claude", "model"}
 _START = re.compile(
@@ -188,11 +198,14 @@ def classification(text: str, role: str, frame: Frame | None) -> str:
         return "correction"
     if _DECISION.match(text):
         return "decision"
+    if has(_MISSING, text):
+        return "gap"
     if has(_PROPOSAL, text) or (frame and frame.hypothesis):
         return "proposal"
     if (
         frame
         or has(_OBSERVATION, text)
+        or _RATIO.search(text)
         or re.search(r"\b(?:was|were|is|at|from|to|of) [-+]?\d", text)
     ):
         return "finding"
@@ -221,6 +234,9 @@ def point(record: Evidence, role: str = "") -> Point:
     text = clean(record.text)
     frame = parse(text, record.conditions)
     kind = classification(text, role, frame)
+    if kind == "gap":
+        # A statement about an unperformed test cannot support either arm.
+        frame = None
     definition = ""
     term = ""
     if frame and len(frame.phrase.split()) > 1:
@@ -385,10 +401,7 @@ def discussions(chats: tuple[ChatDigest, ...]) -> Iterable[Discussion]:
         if not any(p.kind != "question" for p in items):
             continue
         name = names[code]
-        if not any(
-            p.kind in {"finding", "decision", "correction"} or p.definition
-            for p in items
-        ) and (
+        if not any(p.kind in REPORT_KINDS or p.definition for p in items) and (
             len(items) < 2
             or (
                 code not in named and all(p.kind in {"account", "reply"} for p in items)

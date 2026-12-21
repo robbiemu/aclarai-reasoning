@@ -77,6 +77,7 @@ def _about(name: str, groups: list[Discussion]) -> tuple[Point, ...]:
                 "reply",
                 "suggestion",
                 "correction",
+                "gap",
                 "finding",
             }:
                 relevant[p.ref] = p

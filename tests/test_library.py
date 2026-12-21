@@ -200,6 +200,61 @@ def test_failed_attempt_cannot_be_reframed_as_untested_advice():
     assert len({r.source_id for r in summary.citations}) == 2
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We did not test the roof coating.",
+        "The roof coating has not yet been tested.",
+        "We haven't measured the water level.",
+        "The test results are still pending.",
+        "We do not have the results yet.",
+        "We never checked whether adaptive retries improved continuity during failures.",
+    ],
+)
+def test_missing_test_is_neither_a_failure_nor_a_measured_result(text):
+    pages = synthesize_chats(from_text("We chose the roof coating. " + text))
+    summary = next(p for p in pages if p.kind == "synthesis")
+    assert text in summary.body
+    assert summary.body.index("chose") < summary.body.index(text)
+    assert "missing evidence" in summary.body
+    for p in pages:
+        assert "unsuccessful" not in p.body
+        assert "reported outcome" not in p.body
+        assert "a benefit from" not in p.body
+
+
+def test_negation_alone_does_not_establish_failure():
+    for text in ("We did not fail the inspection.", "The pump did not leak."):
+        pages = synthesize_chats(from_text(text))
+        assert text in next(p.body for p in pages if p.kind == "synthesis")
+        assert all("unsuccessful" not in p.body for p in pages)
+
+
+def test_keep_the_observed_count_even_when_advice_competes_for_space():
+    chats = summarize_chats(
+        (
+            doc(
+                "plan",
+                ("user", "Where should we post the kitchen rota?"),
+                ("assistant", "Use a board near the door."),
+                ("user", "We chose the noticeboard next to the fridge."),
+            ),
+            doc(
+                "trial",
+                ("user", "I tested the kitchen rota. Three of six volunteers saw it."),
+                ("assistant", "Try moving it near the time clock."),
+            ),
+        )
+    )
+    summary = next(p for p in synthesize_chats(chats) if p.kind == "synthesis")
+    assert "Three of six volunteers saw it." in summary.body
+    assert summary.body.index("tested") < summary.body.index("Three of six")
+    assert any(
+        r.source_id == "trial" and r.start == len("I tested the kitchen rota. ")
+        for r in summary.citations
+    )
+
+
 def test_unsupported_or_missing_citations_preflight_the_whole_draft():
     chats = from_text(RESULT, OTHER)
     pages = synthesize_chats(chats)

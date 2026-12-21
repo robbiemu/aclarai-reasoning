@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from aclarai_contracts import Page, Ref
 
-from .themes import Point, clean, facet, joined, key, mentions
+from .themes import REPORT_KINDS, Point, clean, facet, joined, key, mentions
 
 
 def link(identifier: str, title: str) -> str:
@@ -50,6 +50,7 @@ def strongest(points: Iterable[Point], limit: int = 6) -> list[Point]:
     """Prefer corrections and conclusions. Give each source a turn before repeats."""
     weights = {
         "correction": 0,
+        "gap": 1,
         "decision": 1,
         "finding": 2,
         "proposal": 3,
@@ -116,6 +117,7 @@ def account(p: Point) -> str:
         "proposal": "considered",
         "decision": "recorded a choice",
         "correction": "qualified the record",
+        "gap": "noted",
         "finding": "reported",
         "account": "stated",
     }[p.kind]
@@ -127,6 +129,8 @@ def comparison(points: Iterable[Point]) -> str:
     records = list(points)
     if any(p.kind == "correction" for p in records):
         return "A correction changes how the earlier account can be used. Check the revised statement before relying on the original conclusion."
+    if any(p.kind == "gap" for p in records):
+        return "The missing evidence leaves the outcome of that check open."
     reports = [
         p for p in records if p.frame and p.kind == "finding" and not p.frame.hypothesis
     ]
@@ -221,14 +225,18 @@ def takeaway(points: Iterable[Point]) -> str:
         if "" not in selections and len(sessions) > 1:
             return f"The same choice appears in {len(sessions)} conversations. Repetition alone cannot establish how well it worked."
         if "finding" in kinds:
-            return "The choice and the reported outcome are both documented. The evidence leaves open how much the choice itself affected the result."
+            return "The sources describe the choice and what was tried or observed. They leave open how much the choice itself affected the result."
         if "suggestion" in kinds or "proposal" in kinds:
             return "These exchanges record a choice and offer advice. They leave the outcome unconfirmed."
         return "The decision is explicit. Its effect has yet to be established by the cited material."
     if "finding" in kinds and any(
         p.kind == "finding"
         and re.search(
-            r"\b(?:did not|failed|unable to|no improvement)\b", p.text, re.IGNORECASE
+            r"\b(?:(?:did not|didn['’]t|failed to|unable to) "
+            r"(?:work|fix|resolve|solve|pass|start|succeed|help|improve|recover|finish)"
+            r"|(?:test|attempt|trial) failed|no improvement)\b",
+            p.text,
+            re.IGNORECASE,
         )
         for p in records
     ):
@@ -304,7 +312,7 @@ def summary(note: Note, points: tuple[Point, ...]) -> None:
     selected = support(points)
     plan = test_plan(points)
     request = next((p for p in points if p.kind == "question"), None)
-    decisive = [p for p in selected if p.kind in {"decision", "correction", "finding"}]
+    decisive = [p for p in selected if p.kind in REPORT_KINDS]
     if request and not decisive and (not plan or request != plan[1][0]):
         note.blocks.append(account(request) + " " + note.cite([request]))
     if decisive:
@@ -314,9 +322,11 @@ def summary(note: Note, points: tuple[Point, ...]) -> None:
         if len(same_choice) == 1 and "" not in same_choice:
             first = next(p for p in decisive if p.kind == "decision")
             decisive = [p for p in decisive if p == first or p.kind != "decision"]
-        note.blocks.append(
-            " ".join(account(p) + " " + note.cite([p]) for p in decisive[:3])
-        )
+        # Rank first, then preserve the sequence of events within each source.
+        shown = decisive[:3]
+        sources = list(dict.fromkeys(p.ref.source_id for p in shown))
+        shown.sort(key=lambda p: (sources.index(p.ref.source_id), p.ref.start or 0))
+        note.blocks.append(" ".join(account(p) + " " + note.cite([p]) for p in shown))
     if plan:
         text, evidence, _ = plan
         note.blocks.append(text + " " + note.cite(evidence))
@@ -324,7 +334,8 @@ def summary(note: Note, points: tuple[Point, ...]) -> None:
         rest = [
             p
             for p in selected
-            if p.kind not in {"question", "decision", "correction", "finding"}
+            if p.kind != "question"
+            and p.kind not in REPORT_KINDS
             and p.ref not in note.refs
         ]
         if rest:
@@ -339,17 +350,13 @@ def summary(note: Note, points: tuple[Point, ...]) -> None:
         if (
             plan
             and any(p.kind == "decision" for p in decisive)
-            and not any(p.kind in {"correction", "finding"} for p in points)
+            and not any(p.kind in {"correction", "finding", "gap"} for p in points)
         ):
             insight = f"The choice is clear, but the proposed check leaves {plan[2]} unresolved. These exchanges give no result."
         basis = support(p for p in points if p.kind not in {"question", "account"})
         if basis:
             note.blocks.append(insight + " " + note.cite(basis))
-    unlinked = [
-        p
-        for p in points
-        if p.ref not in note.refs and p.kind in {"correction", "decision", "finding"}
-    ]
+    unlinked = [p for p in points if p.ref not in note.refs and p.kind in REPORT_KINDS]
     if unlinked:
         note.blocks.extend(["## Further reports", note.cite(unlinked)])
 
