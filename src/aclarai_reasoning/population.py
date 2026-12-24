@@ -68,48 +68,57 @@ def disputes_omission(text: str) -> bool:
     return False
 
 
-# Keep the name of the omitted population, including modifiers. The broader
-# categories used to suggest a similar risk (e.g. reports) are not identities.
+# Match the argument of the count or exclusion. Sharing a sentence or a
+# broad category such as 'report' is insufficient. Keep modifiers in the
+# name so that, for example, a backup sensor is distinct from a sensor.
 _END_NAME = (
     r"is|are|was|were|have|has|had|did|do|will|would|never|not|belong\w*|"
-    r"from|in|on|to|for|by|and|or|but|that|which|who|after|before|during|"
+    r"as|from|in|on|to|for|by|and|or|but|that|which|who|after|before|during|"
     r"because|when|with|outside|left|dropped|vanished|counted|included|tallied"
 )
-_POPULATION = re.compile(
-    rf"\b(?:{_ABSENT})\s+(?!(?:{_END_NAME})\b)"
-    rf"([\w-]+(?:\s+[\w-]+){{0,3}}?)(?=\s+(?:{_END_NAME})\b|[^\w\s-]|$)"
+_WORD = rf"(?!(?:{_END_NAME}|the|a|an)\b)[\w-]+"
+_NAME = rf"{_WORD}(?: {_WORD}){{0,3}}"
+_START = (
+    r"(?:^|\b(?:the|all|any|that|because|when|and|but|of|from|for|omitted|excluded) )"
 )
+_END = rf"(?= (?:{_END_NAME})\b|[^\w\s-]|$)"
+_ABSENCE = rf"(?:{_ABSENT})"
+_PREFIX = re.compile(rf"\b{_ABSENCE} ({_NAME}){_END}")
 _POSTFIX = re.compile(
-    rf"\b([\w-]+)\s+(?:that|which|who|were|was|are|is)\s+(?:{_ABSENT})\b"
+    rf"{_START}({_NAME}) (?:that |which |who )?(?:(?:were|was|are|is) )?{_ABSENCE}\b"
 )
-_DENIAL = re.compile(
-    r"\b([\w-]+)\s+(?:were|was|are|is)\s+(?:not|never)\s+(?:actually )?"
-    r"(?:omitted|ignored|excluded|skipped|discarded)\b"
+_INCLUDED = r"counted|included|tallied|accounted for|factored in|part of (?:the )?(?:total|denominator)"
+_DENIED = r"(?:not|never) (?:actually )?(?:omitted|ignored|excluded|skipped|discarded)"
+_PASSIVE = re.compile(
+    rf"(?:{_START}|\b{_ABSENCE} )(?:{_ABSENCE} )?({_NAME}) "
+    rf"(?:(?:that|which|who) (?:(?:were|was|are|is) )?{_ABSENCE} )?"
+    rf"(?:were|was|are|is|have been|has been|had been) "
+    rf"(?:(?:actually|also|indeed|already) )?(?:{_INCLUDED}|{_DENIED})\b"
 )
-
-
-def _populations(text: str) -> set[str]:
-    """Identify named inputs such as 'silent beacons' or 'jobs that never ran'."""
-    text = " ".join(text.casefold().split())
-    return (
-        set(_POPULATION.findall(text))
-        or set(_POSTFIX.findall(text))
-        or set(_DENIAL.findall(text))
-    )
+_ACTIVE = re.compile(
+    rf"\b(?:counted|includes?|included|tallied|accounted for|factored in|"
+    rf"(?:not|never) (?:omit|ignore|exclude|skip|discard)\w*) "
+    rf"(?:(?:all|any) )?(?:the )?(?:{_ABSENCE} )?({_NAME}){_END}"
+)
 
 
 def _affected(text: str, *, count: bool) -> set[str]:
-    """Do not attach a count to a population mentioned only in surrounding prose."""
+    """Extract only the named populations from the relevant clause."""
     names = set()
     for clause in re.split(
-        r"(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+", text, flags=re.IGNORECASE
+        r"(?<=[.!?;,])\s+|\s+(?:and|but|while|whereas)\s+",
+        " ".join(text.casefold().split()),
     ):
         if count:
-            relevant = disputes_omission(clause)
-        else:
-            relevant = has(_OMIT + "|" + _RESTRICT, clause)
-        if relevant:
-            names.update(_populations(clause))
+            if has(
+                r"no|none|neither|never (?:actually )?(?:counted|included|tallied)",
+                clause,
+            ):
+                continue
+            if disputes_omission(clause):
+                names.update(_PASSIVE.findall(clause) or _ACTIVE.findall(clause))
+        elif has(_OMIT + "|" + _RESTRICT, clause):
+            names.update(_PREFIX.findall(clause) or _POSTFIX.findall(clause))
     return names
 
 

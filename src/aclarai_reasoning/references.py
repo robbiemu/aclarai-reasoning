@@ -11,7 +11,7 @@ from aclarai_contracts import Evidence, Page, Ref, Status
 from .evidence import originals
 from .frames import disputed_result
 from .population import correction_support
-from .synthesis import _CONFLICT, refresh_omission_group
+from .synthesis import _CONFLICT, _OMISSION_REVISION, refresh_omission_group
 from .themes import Point, facet, identity, key, point
 from .writing import comparison, context, link, quote, strongest
 
@@ -262,8 +262,9 @@ def consolidate_references(
         # A prior release could store a false conflict inside a group that
         # already cited an unrelated audit. The combined cache refresh must
         # repair this too, without touching the pinned private group.
-        if kinds["subject"].title == _CONFLICT and not any(
-            ref in support for ref in refs
+        if (
+            kinds["subject"].title == _CONFLICT
+            and kinds["synthesis"].revision != _OMISSION_REVISION
         ):
             refreshed = refresh_omission_group(
                 kinds["synthesis"], tuple(by_ref[r].evidence for r in refs)

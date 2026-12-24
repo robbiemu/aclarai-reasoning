@@ -312,6 +312,10 @@ def test_both_correcting_audits_from_one_parent_are_cited_in_unit_order():
         "An audit found that the silent sensors were counted.",
         "An audit found that the missing ballots were counted. Silent beacons were nearby.",
         "An audit found that the silent backup beacons were counted.",
+        "An audit found that the missing ballots were counted and silent beacons were offline.",
+        "The missing ballots were counted with silent beacons nearby.",
+        "A systems audit found that the backup beacons were not excluded.",
+        "The backup beacons that were silent were counted.",
     ],
 )
 def test_unrelated_count_does_not_change_direct_or_resumed_synthesis(unrelated):
@@ -336,6 +340,7 @@ def test_unrelated_count_does_not_change_direct_or_resumed_synthesis(unrelated):
         "Absent BEACONS were never excluded.",
         "Beacons were never excluded.",
         "The missing beacons were included in the tally.",
+        "The audit counted all the silent beacons as part of the total.",
     ],
 )
 def test_count_matches_the_population_across_absence_phrasing(audit):
@@ -349,3 +354,60 @@ def test_direct_counterexample_uses_the_relevant_count_even_when_both_are_cited(
     assert WARNING in pages[0].body
     assert CHECK in pages[0].body and AUDIT not in pages[0].body
     assert CHECK in pages[-1].body
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        BEACON.replace("silent beacons", "silent backup beacons"),
+        BEACON.replace("silent beacons", "the backup beacons that stopped reporting"),
+    ],
+)
+@pytest.mark.parametrize(
+    "count",
+    [
+        "A systems audit found that the backup beacons were not excluded.",
+        "The backup beacons that were silent were counted.",
+        "An audit counted the missing backup beacons.",
+    ],
+)
+def test_audits_retain_the_full_population_name(claim, count):
+    report, unrelated, audit = rows(claim, BEACON, count)
+    assert correction_support((report, unrelated, audit)) == {report.ref: audit}
+
+
+def test_count_excludes_the_surrounding_context_in_both_directions():
+    ballot, beacon, count = rows(
+        CLAIM,
+        BEACON,
+        "An audit found that the missing ballots were counted and silent beacons were offline.",
+    )
+    assert correction_support((ballot, beacon, count)) == {ballot.ref: count}
+
+
+@pytest.mark.parametrize("cited", [False, True])
+def test_upgraded_conflict_matches_the_fresh_reading_even_with_a_real_audit(cited):
+    items = rows(
+        BEACON, AUDIT, "An audit found that the missing sensors were counted.", CHECK
+    )
+    subset = items if cited else items[:-1]
+    prior = prior_omission_checkpoint(subset, group_id="group")
+    fresh = resume(subset, 1)
+    assert CHECK not in prior[0].body
+    assert consolidate_references(items, (prior,)) == consolidate_references(
+        items, (fresh,)
+    )
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        "An audit found that ballots that were missing were counted.",
+        "The missing beacons were never counted.",
+        "An audit found that no silent beacons were counted.",
+    ],
+)
+def test_unrelated_or_negated_count_cannot_dispute_a_relative_clause(audit):
+    claim = "The display stayed green because beacons that were silent were omitted from the total."
+    assert not correction_support(rows(claim, audit))
+    assert correction_support(rows(claim, CHECK))

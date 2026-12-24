@@ -459,6 +459,7 @@ def synthesize(
 
 
 _CONFLICT = "Conflicting accounts of the result"
+_OMISSION_REVISION = "omission-v2"
 
 
 def prior_omission_checkpoint(
@@ -563,7 +564,12 @@ def _render(
         return f"[[generated:{identifier(kind)}|{label}]]"
 
     def page(kind, title, body):
-        return Page(identifier(kind), title, body, kind, refs, tags)
+        # Mark only new conflict syntheses. Older cached groups can have
+        # both a real correction and examples selected from unrelated audits.
+        version = (
+            _OMISSION_REVISION if kind == "synthesis" and disputed and not prior else ""
+        )
+        return Page(identifier(kind), title, body, kind, refs, tags, revision=version)
 
     # Keep the source of the interpretation as the concept example even
     # when another unit sorts first by identifier. Citation order stays fixed.
