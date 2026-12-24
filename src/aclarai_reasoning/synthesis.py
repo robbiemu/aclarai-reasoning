@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from aclarai_contracts import Evidence, Page, Status, to_dict
 
 from .evidence import originals
-from .frames import _NEGATIVE, context_only, disputed_result, has, parse
+from .frames import _NEGATIVE, Frame, context_only, disputed_result, has, parse
 from .population import (
+    audit_support,
     biased_observation,
     confirms_membership,
     contested_sources,
@@ -28,8 +29,8 @@ class Reading:
     test: str
 
 
-def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
-    """Give the opt-in model no tools, references, metadata, or note channel."""
+def model_prompt(items: tuple[Evidence, ...]) -> str:
+    """Format ordered originals for identity checks. This does not authorize inference."""
     payload = json.dumps(
         [
             {"index": i, "text": e.text, "conditions": e.conditions}
@@ -48,7 +49,12 @@ def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
         "test, without predicting or inventing a result. The last three values are short plain-text "
         "strings in English. No Markdown or tools. Abstain with {} if insufficient evidence.\n"
     )
-    raw = model(prompt + payload)
+    return prompt + payload
+
+
+def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
+    """Give the opt-in model no tools, references, metadata, or note channel."""
+    raw = model(model_prompt(items))
     if not isinstance(raw, str) or len(raw) > 4096:
         raise ValueError("invalid model result")
     try:
@@ -212,14 +218,106 @@ def _subject_phrase(items: tuple[Evidence, ...]) -> str:
     return candidates.most_common(1)[0][0] if candidates else ""
 
 
-def _analyze(items: tuple[Evidence, ...]) -> tuple[str, str, str, Reading]:
-    frames = [parse(e.text, e.conditions) for e in items]
+@dataclass(frozen=True)
+class _Fact:
+    frame: Frame | None
+    context: bool
+    decision: bool
+    incident: bool
+    correction: bool
+    disputes: bool
+    tentative: bool
+    rank: int
+
+
+@dataclass(frozen=True)
+class BatchAnalysis:
+    """Local classifications for an exact, ordered slice of independent facts."""
+
+    digest: str
+    facts: tuple[_Fact, ...]
+
+
+def _identity(items: tuple[Evidence, ...], facts: tuple[_Fact, ...]) -> str:
+    data = json.dumps(
+        ["batch-analysis-v2", to_dict(items), to_dict(facts)],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _classify(e: Evidence) -> _Fact:
+    return _Fact(
+        parse(e.text, e.conditions),
+        context_only(e.text),
+        has(r"selected|adopted|decided|chose|preferred|agreed|approved", e.text),
+        biased_observation(e.text),
+        disputed_result(e.text, e.conditions),
+        disputes_omission(e.text),
+        _tentative(e),
+        _example_rank(e),
+    )
+
+
+def analyze_batch(items: tuple[Evidence, ...]) -> BatchAnalysis:
+    """Classify independent facts without treating a slice as a complete source."""
+    resolved = originals(items)
+    if not items or resolved.status != Status.COMPLETE or resolved.items != items:
+        raise ValueError("expected ordered original evidence")
+    facts = tuple(map(_classify, items))
+    return BatchAnalysis(_identity(items, facts), facts)
+
+
+def finish_batches(
+    evidence: tuple[Evidence, ...],
+    batches: tuple[BatchAnalysis, ...],
+    *,
+    group_id: str = "",
+) -> tuple[Page, ...]:
+    """Require exact coverage before choosing a subject, conclusions or links.
+
+    This deterministic reduction never calls a model. Freshly resolved evidence
+    supplies the text, citations and tags. No partial page is used as evidence.
+    """
+    resolved = originals(evidence)
+    if resolved.status != Status.COMPLETE or not resolved.items:
+        raise ValueError("invalid batch evidence")
+    items = resolved.items
+    features = []
+    for batch in batches:
+        start = len(features)
+        end = start + len(batch.facts)
+        if (
+            not batch.facts
+            or end > len(items)
+            or _identity(items[start:end], batch.facts) != batch.digest
+        ):
+            raise ValueError("changed or out-of-order batch")
+        features.extend(batch.facts)
+    if len(features) != len(items):
+        raise ValueError("incomplete batch coverage")
+    return _render(items, tuple(features), group_id, None)
+
+
+def requires_correction(items: tuple[Evidence, ...]) -> bool:
+    """Check cross-slice corrections before preparing any external request."""
+    # Keep the original campaign exclusions even when an ambiguous count
+    # cannot support a published correction.
+    return any(disputed_result(e.text, e.conditions) for e in items) or bool(
+        contested_sources(items)
+    )
+
+
+def _analyze(
+    items: tuple[Evidence, ...], facts: tuple[_Fact, ...]
+) -> tuple[str, str, str, Reading]:
+    frames = [f.frame for f in facts]
     known = [f for f in frames if f]
     # A new duration, sample size, or other neutral context must not erase
     # the mechanism. Never ignore an unparsed claim about a possible outcome.
-    if known and all(
-        f or context_only(e.text) for e, f in zip(items, frames, strict=True)
-    ):
+    if known and all(f.frame or f.context for f in facts):
         first = known[0]
         concept = first.phrase.capitalize()
         focus = first.measure.capitalize() + " under " + first.stress
@@ -260,7 +358,7 @@ def _analyze(items: tuple[Evidence, ...]) -> tuple[str, str, str, Reading]:
                 f"Repeat each approach against the same control and measure {first.measure}.",
             ),
         )
-    incidents = tuple(e for e in items if biased_observation(e.text))
+    incidents = tuple(e for e, f in zip(items, facts, strict=True) if f.incident)
     reports = {e.ref for e in incidents}
     membership = {
         e.ref
@@ -268,7 +366,8 @@ def _analyze(items: tuple[Evidence, ...]) -> tuple[str, str, str, Reading]:
         if incidents and e.ref not in reports and confirms_membership(e, incidents)
     }
     if incidents and all(
-        e.ref in reports or e.ref in membership or context_only(e.text) for e in items
+        f.incident or e.ref in membership or f.context
+        for e, f in zip(items, facts, strict=True)
     ):
         mechanism = (
             "The missing inputs belonged in the count. Excluding them makes a favorable result "
@@ -308,10 +407,7 @@ def _analyze(items: tuple[Evidence, ...]) -> tuple[str, str, str, Reading]:
                 "Vary the suspected cause alone and compare against an unchanged control.",
             ),
         )
-    if any(
-        has(r"selected|adopted|decided|chose|preferred|agreed|approved", e.text)
-        for e in items
-    ):
+    if any(f.decision for f in facts):
         return (
             theme,
             "Decision criteria",
@@ -357,7 +453,45 @@ def synthesize(
     resolved = originals(evidence)
     if resolved.status != Status.COMPLETE or not resolved.items:
         return ()
+    return _render(
+        resolved.items, tuple(map(_classify, resolved.items)), group_id, model
+    )
+
+
+_CONFLICT = "Conflicting accounts of the result"
+_OMISSION_REVISION = "omission-v2"
+
+
+def prior_omission_checkpoint(
+    evidence: tuple[Evidence, ...], *, group_id: str
+) -> tuple[Page, ...]:
+    """Reproduce earlier private bytes for exact verification only. Never publish them."""
+    resolved = originals(evidence)
+    if resolved.status != Status.COMPLETE or not resolved.items:
+        return ()
     items = resolved.items
+    return _render(items, tuple(map(_classify, items)), group_id, None, prior=True)
+
+
+def refresh_omission_group(
+    source: Page, items: tuple[Evidence, ...]
+) -> tuple[Page, ...]:
+    """Reinterpret a stale conflict in the combined view, keeping its generated IDs."""
+    match = re.fullmatch(r"derived-synthesis-([0-9a-f]{20})", source.id)
+    if not match:
+        raise ValueError("invalid omission group")
+    return _render(items, tuple(map(_classify, items)), "", None, digest=match[1])
+
+
+def _render(
+    items: tuple[Evidence, ...],
+    facts: tuple[_Fact, ...],
+    group_id: str,
+    model: Model | None,
+    *,
+    prior: bool = False,
+    digest: str = "",
+) -> tuple[Page, ...]:
     if any(
         re.fullmatch(
             r"\W*(?:todo|tbd|placeholder|pending|unknown|n/?a|none)?\W*",
@@ -367,10 +501,31 @@ def synthesize(
         for e in items
     ):
         return ()
-    disputed = contested_sources(items)
+    by_ref = {e.ref: f for e, f in zip(items, facts, strict=True)}
+    claims = tuple(e for e in items if by_ref[e.ref].incident)
+    sources = {e.ref.source_id for e in claims}
+    disputed = {
+        ref.source_id
+        for ref, f in by_ref.items()
+        if ref.source_id in sources and f.correction
+    }
+    counts = tuple(
+        e for e in items if by_ref[e.ref].disputes and e.ref.source_id in sources
+    )
+    if prior:
+        matching = {e.ref for e in counts}
+        if not matching and not disputed:
+            return ()
+    else:
+        matching = {
+            e.ref
+            for e in audit_support(claims, counts).values()
+            if e.ref.source_id not in disputed
+        }
+    disputed.update(ref.source_id for ref in matching)
     if disputed:
         # Never turn a disputed cause into a warning, even via optional inference.
-        subject = "Conflicting accounts of the result"
+        subject = _CONFLICT
         concept = "Evidence correction"
         question = "Which inputs contributed to the reported result?"
         reading = Reading(
@@ -378,7 +533,7 @@ def synthesize(
             "The reported outcome alone cannot identify its cause.",
             "Reconcile the expected inputs with the recorded count and check how the result was presented.",
         )
-    elif any(disputed_result(e.text, e.conditions) for e in items):
+    elif any(f.correction for f in facts):
         subject = "Reliability of the reported result"
         concept = "Evidence correction"
         question = "Which observations can still support the claim?"
@@ -388,14 +543,17 @@ def synthesize(
             "Check the original observations against the correction and repeat the affected measurements.",
         )
     else:
-        subject, concept, question, reading = _analyze(items)
+        subject, concept, question, reading = _analyze(items, facts)
         if not subject:
             return ()
-        if model:
+        if model and not counts:
             reading = _infer(items, model)
     authority = to_dict(items[0].ref.scope)
     key = [authority, group_id or sorted({e.ref.source_id for e in items})]
-    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:20]
+    digest = (
+        digest
+        or hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:20]
+    )
     refs = tuple(e.ref for e in items)
     tags = tuple(sorted({tag for e in items for tag in e.tags}))
 
@@ -406,7 +564,12 @@ def synthesize(
         return f"[[generated:{identifier(kind)}|{label}]]"
 
     def page(kind, title, body):
-        return Page(identifier(kind), title, body, kind, refs, tags)
+        # Mark only new conflict syntheses. Older cached groups can have
+        # both a real correction and examples selected from unrelated audits.
+        version = (
+            _OMISSION_REVISION if kind == "synthesis" and disputed and not prior else ""
+        )
+        return Page(identifier(kind), title, body, kind, refs, tags, revision=version)
 
     # Keep the source of the interpretation as the concept example even
     # when another unit sorts first by identifier. Citation order stays fixed.
@@ -414,24 +577,24 @@ def synthesize(
     reported = [
         e
         for e in items
-        if not _tentative(e)
-        or disputed_result(e.text, e.conditions)
-        or (e.ref.source_id in disputed and disputes_omission(e.text))
+        if not by_ref[e.ref].tentative or by_ref[e.ref].correction or e.ref in matching
     ]
-    ordered = sorted(reported, key=_example_rank) if reported else list(items)
+    ordered = (
+        sorted(reported, key=lambda e: by_ref[e.ref].rank) if reported else list(items)
+    )
     if disputed:
         # Show the counterevidence before the original claim.
         ordered.sort(
             key=lambda e: (
                 e.ref.source_id not in disputed,
-                not disputes_omission(e.text),
+                (not by_ref[e.ref].disputes) if prior else e.ref not in matching,
             )
         )
     examples = list(dict.fromkeys(_excerpt(e, keep_measurements=True) for e in ordered))
     observation = " ".join(f"“{x}”" for x in examples[:2])
     if len(examples) > 2:
         observation += f" (Excerpts from {len(examples)} distinct statements.)"
-    if not reported or any(_tentative(e) for e in ordered[:2]):
+    if not reported or any(by_ref[e.ref].tentative for e in ordered[:2]):
         heading, label = "Source statements", "source statements and interpretation"
     else:
         heading, label = "Observed", "observations and interpretation"

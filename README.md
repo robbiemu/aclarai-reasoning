@@ -1,7 +1,7 @@
 # aclarai-reasoning
 
 This Python 3.11+ library selects attributed excerpts, connects related chats and prepares evidence syntheses for review. It contains no graph drivers, network clients or vault access. The
-0.4.1 coordinated beta uses `API_VERSION = 1` and requires
+0.4.2 coordinated beta uses `API_VERSION = 1` and requires
 `aclarai-contracts==0.4.0`. Release versions and interface versions are independent.
 
 ## Installation
@@ -11,10 +11,10 @@ component. For standalone use, install it from the coordinated wheelhouse
 in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.1
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.2
 ```
 
-Once published, `python -m pip install aclarai-reasoning==0.4.1` installs
+Once published, `python -m pip install aclarai-reasoning==0.4.2` installs
 the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
 rendering legacy subject and claim evaluation prompts. The `[clustering]`
 extra adds NumPy and scikit-learn for matrix preparation and the built-in
@@ -169,3 +169,17 @@ checkout. When using a local wheelhouse, add
 `--no-index --find-links ./wheels` and include the build dependencies.
 See the [changelog](https://github.com/robbiemu/aclarai-reasoning/blob/main/CHANGELOG.md)
 and [license](https://github.com/robbiemu/aclarai-reasoning/blob/main/LICENSE).
+
+## Resuming local analysis
+
+Use `originals` to obtain the verified, ordered independent evidence. Pass consecutive nonempty slices to `analyze_batch`. Store each `BatchAnalysis` privately with the matching source revision. Keep the complete record together. Its versioned checksum binds the classifications to the evidence and detects accidental substitutions. Callers must still protect storage and trust the producer. Restore it with the contract helpers `to_dict` and `from_dict`. Check the current source authorization and revision again before using those results.
+
+Call `finish_batches(evidence, batches, group_id=...)` with every part in order. The reducer checks coverage against the complete evidence, applies corrections across slices and produces the same pages as a single local `synthesize` call. It never dispatches a model. Use `requires_correction` on the complete group before considering separate model requests.
+
+Use `model_prompt(ordered_originals)` to compare a candidate with a recorded request without running local analysis. It only formats the input. Eligibility checks and model dispatch still belong to the normal screened synthesis path.
+
+Use `correction_support(items)` on the complete, verified originals for the relevant sources. It maps each affected reference to one correcting fact. An explicit retraction applies source-wide. Counting audits must name the same missing population in the same source. If several audits match, the smallest unit ID wins. An observation that cites two different claims can need two different audits. Recheck these citations before publication.
+
+Matching uses explicit names in the English evidence. It recognizes “silent beacons” and “missing beacons” as the same population and keeps “backup beacons” separate. It does not resolve pronouns or infer synonyms. An ambiguous count can still block a proposed edit or model request without becoming a published correction.
+
+Use `prior_omission_checkpoint` only to compare historical private pages against their original receipts. Publish the current reading after verification.

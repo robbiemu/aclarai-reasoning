@@ -6,9 +6,12 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 
-from aclarai_contracts import Evidence, Page, Status
+from aclarai_contracts import Evidence, Page, Ref, Status
 
 from .evidence import originals
+from .frames import disputed_result
+from .population import correction_support
+from .synthesis import _CONFLICT, _OMISSION_REVISION, refresh_omission_group
 from .themes import Point, facet, identity, key, point
 from .writing import comparison, context, link, quote, strongest
 
@@ -25,7 +28,14 @@ class _Group:
 def _unique(groups: list[_Group]) -> tuple[Point, ...]:
     # An observation and its sources can refer to the same record. Every leaf
     # counts once even when the observation has a different wording or ID.
-    return tuple({p.ref: p for group in groups for p in group.points}.values())
+    points: dict[Ref, Point] = {}
+    for group in groups:
+        for p in group.points:
+            # In a merged overview retain the qualification even if a second
+            # observation also cites the audit as a standalone finding.
+            if p.ref not in points or p.contested_omission:
+                points[p.ref] = p
+    return tuple(points.values())
 
 
 def _page(
@@ -34,6 +44,61 @@ def _page(
     tags = tuple(sorted({t for p in points for t in p.evidence.tags}))
     return Page(
         code, title, "\n\n".join(blocks), kind, tuple(p.ref for p in points), tags
+    )
+
+
+def _qualify_partial(group: _Group, corrections: dict[Ref, Point]) -> _Group:
+    """A joint observation can omit a retraction or a correcting audit.
+
+    Cite each applicable correction once, in stable source and unit order.
+    The private group, including its original support and links, stays intact.
+    """
+    refs = set(group.synthesis.citations)
+    applicable = {
+        corrections[ref].ref: corrections[ref] for ref in refs if ref in corrections
+    }
+    if not applicable:
+        return group
+    # The audit only acts as a correction in a group citing its claim.
+    points = tuple(applicable.get(p.ref, p) for p in group.points)
+    missing = tuple(
+        sorted(
+            (p for ref, p in applicable.items() if ref not in refs),
+            key=lambda p: (p.ref.source_id, p.ref.unit_id),
+        )
+    )
+    if not missing:
+        return replace(group, points=points)
+    points += missing
+    warning = comparison(applicable.values())
+    check = "Check the original observations against the correction before combining results."
+    subject = link(group.subject.id, group.subject.title)
+    question = link(group.topic.id, group.topic.title)
+    source = group.synthesis
+    topic = group.topic
+    return replace(
+        group,
+        points=points,
+        synthesis=_page(
+            "synthesis",
+            source.id,
+            source.title,
+            [
+                "### Interpretation",
+                warning,
+                "### Proposed test",
+                check,
+                f"{subject} · {question}",
+            ],
+            points,
+        ),
+        topic=_page(
+            "topic",
+            topic.id,
+            topic.title,
+            [warning, f"**Pending test** — {check}", link(source.id, "Evidence")],
+            points,
+        ),
     )
 
 
@@ -156,6 +221,20 @@ def consolidate_references(
     if verified.status != Status.COMPLETE:
         raise ValueError("incomplete reference inventory")
     by_ref = {e.ref: point(e) for e in verified.items}
+    support = correction_support(verified.items)
+    qualified: dict[Ref, Point] = {}
+    for e in support.values():
+        if e.ref in qualified:
+            continue
+        # point() handles explicit retractions. A counting statement needs
+        # the omitted claim as context before we can label it a correction.
+        original = by_ref[e.ref]
+        qualified[e.ref] = (
+            original
+            if disputed_result(e.text, e.conditions)
+            else replace(original, kind="correction", contested_omission=True)
+        )
+    corrections = {ref: qualified[e.ref] for ref, e in support.items()}
     records = {e.ref for e in evidence}
     output = []
     analyses = []
@@ -180,6 +259,17 @@ def consolidate_references(
             or any(p.origin != "derived" or p.citations != refs for p in group)
         ):
             raise ValueError("inconsistent source citations")
+        # A prior release could store a false conflict inside a group that
+        # already cited an unrelated audit. The combined cache refresh must
+        # repair this too, without touching the pinned private group.
+        if (
+            kinds["subject"].title == _CONFLICT
+            and kinds["synthesis"].revision != _OMISSION_REVISION
+        ):
+            refreshed = refresh_omission_group(
+                kinds["synthesis"], tuple(by_ref[r].evidence for r in refs)
+            )
+            kinds = {p.kind: p for p in refreshed}
         item = _Group(
             kinds["synthesis"],
             kinds["topic"],
@@ -187,6 +277,7 @@ def consolidate_references(
             kinds.get("concept"),
             tuple(by_ref[r] for r in refs),
         )
+        item = _qualify_partial(item, corrections)
         analyses.append(item)
         if desc := _definition(item):
             definitions[key(_name(item))].add(desc)

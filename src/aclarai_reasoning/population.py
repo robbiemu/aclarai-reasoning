@@ -2,7 +2,7 @@
 
 import re
 
-from aclarai_contracts import Evidence
+from aclarai_contracts import Evidence, Ref
 
 from .frames import context_only, disputed_result, has
 
@@ -68,14 +68,144 @@ def disputes_omission(text: str) -> bool:
     return False
 
 
+# Match the argument of the count or exclusion. Sharing a sentence or a
+# broad category such as 'report' is insufficient. Keep modifiers in the
+# name so that, for example, a backup sensor is distinct from a sensor.
+_END_NAME = (
+    r"is|are|was|were|have|has|had|did|do|will|would|never|not|belong\w*|"
+    r"as|from|in|on|to|for|by|and|or|but|that|which|who|after|before|during|"
+    r"because|when|with|outside|left|dropped|vanished|counted|included|tallied|omitted|excluded|ignored"
+)
+_WORD = rf"(?!(?:{_END_NAME}|the|a|an)\b)[\w-]+"
+_NAME = rf"{_WORD}(?: {_WORD}){{0,3}}"
+_START = (
+    r"(?:^|\b(?:the|all|any|that|because|when|and|but|of|from|for|omitted|excluded) )"
+)
+_END = rf"(?= (?:{_END_NAME})\b|[^\w\s-]|$)"
+_ABSENCE = rf"(?:{_ABSENT})"
+_QUALIFIER = rf" (?:that|which|who) (?:(?:were|was|are|is) )?{_ABSENCE}"
+_INPUT = rf"(?:(?:all|any) )?(?:the )?(?:{_ABSENCE} )?({_NAME})(?:{_QUALIFIER})?"
+_INPUTS = rf"{_INPUT}(?: and {_INPUT}){{0,3}}"
+_AUXILIARY = (
+    r"(?:were|was|are|is|(?:have|has|had) (?:in fact )?been) "
+    r"(?:(?:actually|also|indeed|already|properly|in fact) )?"
+)
+_INCLUDED = r"counted|includ(?:es?|ed|ing)|tallied|accounted for|factored in|part of (?:the )?(?:total|denominator)"
+_DENIED = r"(?:not|never) (?:actually )?(?:omit|ignor|exclud|skip|discard)\w*"
+
+
+def _arguments(predicate: str, *, intransitive: str = "") -> re.Pattern[str]:
+    """Match named inputs on the correct side of a count or exclusion."""
+    subject_verb = rf"{_AUXILIARY}(?:{predicate})"
+    if intransitive:
+        subject_verb += "|" + intransitive
+    return re.compile(
+        rf"(?:{_START}|(?=\b{_ABSENCE} ))(?P<subjects>{_INPUTS}) "
+        rf"(?:{subject_verb})\b"
+        rf"|\b(?:{predicate}) (?P<objects>{_INPUTS}){_END}"
+    )
+
+
+_COUNTING = _arguments(_INCLUDED + "|" + _DENIED)
+_OMISSION = _arguments(_OMIT, intransitive=r"dropped (?:out|from)|vanish\w*")
+
+
+def _affected(text: str, *, count: bool) -> set[str]:
+    """Bind each named input to its own count or omission, including shared verbs."""
+    names = set()
+    pattern = _COUNTING if count else _OMISSION
+    text = re.sub(r"\b(were|was|did)n['’]t\b", r"\1 not", text.casefold())
+    for clause in re.split(
+        r"(?<=[.!?;,])\s+|\s+(?:but|while|whereas|after|before)\s+",
+        " ".join(text.split()),
+    ):
+        if count and (
+            "?" in clause
+            or has(
+                _HYPOTHETICAL
+                + r"|no|none|neither|unconfirmed|never (?:actually )?(?:counted|included|tallied)",
+                clause,
+            )
+            or not disputes_omission(clause)
+        ):
+            continue
+        for match in pattern.finditer(clause):
+            inputs = match["subjects"] or match["objects"]
+            for item in inputs.split(" and "):
+                # The missing signals *from* the beacons do not constitute
+                # a count of missing beacons. A denial can name its object
+                # directly ("beacons were never excluded").
+                if not has(_ABSENT, item) and not (count and has(_DENIED, match[0])):
+                    continue
+                if name := re.fullmatch(_INPUT, item):
+                    names.add(name[1])
+    return names
+
+
+def audit_support(
+    claims: tuple[Evidence, ...], audits: tuple[Evidence, ...]
+) -> dict[Ref, Evidence]:
+    """Index counts by source and named population before breaking ties."""
+    if not claims or not audits:
+        return {}
+    index: dict[tuple[str, str], Evidence] = {}
+    for audit in audits:
+        for name in _affected(audit.text, count=True):
+            key = audit.ref.source_id, name
+            if key not in index or audit.ref.unit_id < index[key].ref.unit_id:
+                index[key] = audit
+    support = {}
+    for claim in claims:
+        matches = (
+            index[(claim.ref.source_id, name)]
+            for name in _affected(claim.text, count=False)
+            if (claim.ref.source_id, name) in index
+        )
+        if chosen := min(matches, key=lambda e: e.ref.unit_id, default=None):
+            support[claim.ref] = chosen
+    return support
+
+
+def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
+    """Select one same-population audit per claim. Retractions override the source."""
+    retractions: dict[str, Evidence] = {}
+    for item in items:
+        source = item.ref.source_id
+        if disputed_result(item.text, item.conditions) and (
+            source not in retractions
+            or item.ref.unit_id < retractions[source].ref.unit_id
+        ):
+            retractions[source] = item
+    claims = tuple(
+        e
+        for e in items
+        if e.ref.source_id not in retractions and biased_observation(e.text)
+    )
+    accounts = {e.ref.source_id for e in claims}
+    audits = tuple(
+        e for e in items if e.ref.source_id in accounts and disputes_omission(e.text)
+    )
+    support = audit_support(claims, audits)
+    support.update(
+        (e.ref, retractions[e.ref.source_id])
+        for e in items
+        if e.ref.source_id in retractions
+    )
+    return support
+
+
 def contested_sources(items: tuple[Evidence, ...]) -> set[str]:
-    """Corrections hold a related account within its original source."""
-    accounts = {e.ref.source_id for e in items if biased_observation(e.text)}
+    """Conservatively withhold transfers when a count may refer to the incident.
+
+    A generic count (e.g. devices vs stations) is reason to abstain from
+    proposing edits. It is insufficient evidence to publish a correction.
+    """
+    claims = {e.ref.source_id for e in items if biased_observation(e.text)}
     return {
         e.ref.source_id
         for e in items
-        if e.ref.source_id in accounts
-        and (disputes_omission(e.text) or disputed_result(e.text, e.conditions))
+        if e.ref.source_id in claims
+        and (disputed_result(e.text, e.conditions) or disputes_omission(e.text))
     }
 
 
@@ -91,7 +221,9 @@ def confirms_membership(detail: Evidence, incidents: tuple[Evidence, ...]) -> bo
         text,
         flags=re.IGNORECASE,
     )
-    qualified = re.sub(r"\bthe expected (?=\w)", "the required ", qualified, flags=re.I)
+    qualified = re.sub(
+        r"\bthe expected (?=\w)", "the required ", qualified, flags=re.IGNORECASE
+    )
     if (
         len(text) > 4000
         or not context_only(qualified)

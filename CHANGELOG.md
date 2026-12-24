@@ -1,5 +1,11 @@
 # aclarai-reasoning changelog
 
+## 0.4.2 · Resumable source analysis
+
+- Carry retractions in evidence conditions into subject and concept summaries. Apply explicit retractions to the source. Match counting audits to the population named in each omission claim before choosing the citation by unit ID. Keep the original observation intact.
+- Bind stored classifications to their evidence and support exact prompt matching without repeating local analysis.
+- Classify ordered slices of original evidence and check exact coverage on resume. Use the same source-wide conclusions, citations, concept links and comparisons as single-pass synthesis.
+
 ## 0.4.1 · Restored higher-tier documentation
 
 - Build Tier 2 summaries and Tier 3 concept and subject pages directly from attributed conversations. Preserve exact citations, separate conflicting definitions and compare reported outcomes.

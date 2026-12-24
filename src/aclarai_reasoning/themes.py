@@ -177,8 +177,13 @@ _GENERIC = frozenset(
 )
 
 
-def classification(text: str, role: str, frame: Frame | None) -> str:
+def classification(
+    text: str, role: str, frame: Frame | None, conditions: str = ""
+) -> str:
     """Keep attribution separate from what a sentence appears to assert."""
+    # A condition can retract the result even when this line only asks a question.
+    if not role and disputed_result(text, conditions):
+        return "correction"
     if text.endswith(("?", "？")):
         return "question"
     if role.casefold() in _ASSISTANT or re.match(
@@ -194,7 +199,7 @@ def classification(text: str, role: str, frame: Frame | None) -> str:
             )
             else "reply"
         )
-    if disputed_result(text) or has(_CORRECTION, text):
+    if (role and disputed_result(text)) or has(_CORRECTION, text):
         return "correction"
     if _DECISION.match(text):
         return "decision"
@@ -220,6 +225,7 @@ class Point:
     frame: Frame | None
     term: str
     definition: str
+    contested_omission: bool = False
 
     @property
     def text(self) -> str:
@@ -233,7 +239,7 @@ class Point:
 def point(record: Evidence, role: str = "") -> Point:
     text = clean(record.text)
     frame = parse(text, record.conditions)
-    kind = classification(text, role, frame)
+    kind = classification(text, role, frame, record.conditions)
     if kind == "gap":
         # A statement about an unperformed test cannot support either arm.
         frame = None
