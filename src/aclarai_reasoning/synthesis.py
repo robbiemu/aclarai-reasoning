@@ -12,7 +12,9 @@ from aclarai_contracts import Evidence, Page, Status, to_dict
 from .evidence import originals
 from .frames import _NEGATIVE, Frame, context_only, disputed_result, has, parse
 from .population import (
+    Scopes,
     audit_support,
+    source_for,
     biased_observation,
     confirms_membership,
     contested_sources,
@@ -275,6 +277,7 @@ def finish_batches(
     batches: tuple[BatchAnalysis, ...],
     *,
     group_id: str = "",
+    correction_scopes: Scopes = None,
 ) -> tuple[Page, ...]:
     """Require exact coverage before choosing a subject, conclusions or links.
 
@@ -298,15 +301,19 @@ def finish_batches(
         features.extend(batch.facts)
     if len(features) != len(items):
         raise ValueError("incomplete batch coverage")
-    return _render(items, tuple(features), group_id, None)
+    return _render(
+        items, tuple(features), group_id, None, correction_scopes=correction_scopes
+    )
 
 
-def requires_correction(items: tuple[Evidence, ...]) -> bool:
+def requires_correction(
+    items: tuple[Evidence, ...], *, correction_scopes: Scopes = None
+) -> bool:
     """Check cross-slice corrections before preparing any external request."""
     # Keep the original campaign exclusions even when an ambiguous count
     # cannot support a published correction.
     return any(disputed_result(e.text, e.conditions) for e in items) or bool(
-        contested_sources(items)
+        contested_sources(items, correction_scopes=correction_scopes)
     )
 
 
@@ -443,7 +450,11 @@ def _analyze(
 
 
 def synthesize(
-    evidence: tuple[Evidence, ...], *, group_id: str = "", model: Model | None = None
+    evidence: tuple[Evidence, ...],
+    *,
+    group_id: str = "",
+    model: Model | None = None,
+    correction_scopes: Scopes = None,
 ) -> tuple[Page, ...]:
     """Build Tier 2 and purpose-specific Tier 3 references. No note inputs.
 
@@ -454,7 +465,11 @@ def synthesize(
     if resolved.status != Status.COMPLETE or not resolved.items:
         return ()
     return _render(
-        resolved.items, tuple(map(_classify, resolved.items)), group_id, model
+        resolved.items,
+        tuple(map(_classify, resolved.items)),
+        group_id,
+        model,
+        correction_scopes=correction_scopes,
     )
 
 
@@ -474,13 +489,20 @@ def prior_omission_checkpoint(
 
 
 def refresh_omission_group(
-    source: Page, items: tuple[Evidence, ...]
+    source: Page, items: tuple[Evidence, ...], *, correction_scopes: Scopes = None
 ) -> tuple[Page, ...]:
     """Reinterpret a stale conflict in the combined view, keeping its generated IDs."""
     match = re.fullmatch(r"derived-synthesis-([0-9a-f]{20})", source.id)
     if not match:
         raise ValueError("invalid omission group")
-    return _render(items, tuple(map(_classify, items)), "", None, digest=match[1])
+    return _render(
+        items,
+        tuple(map(_classify, items)),
+        "",
+        None,
+        digest=match[1],
+        correction_scopes=correction_scopes,
+    )
 
 
 def _render(
@@ -491,6 +513,7 @@ def _render(
     *,
     prior: bool = False,
     digest: str = "",
+    correction_scopes: Scopes = None,
 ) -> tuple[Page, ...]:
     if any(
         re.fullmatch(
@@ -503,14 +526,16 @@ def _render(
         return ()
     by_ref = {e.ref: f for e, f in zip(items, facts, strict=True)}
     claims = tuple(e for e in items if by_ref[e.ref].incident)
-    sources = {e.ref.source_id for e in claims}
+    sources = {source_for(e.ref, correction_scopes) for e in claims}
     disputed = {
-        ref.source_id
+        source_for(ref, correction_scopes)
         for ref, f in by_ref.items()
-        if ref.source_id in sources and f.correction
+        if source_for(ref, correction_scopes) in sources and f.correction
     }
     counts = tuple(
-        e for e in items if by_ref[e.ref].disputes and e.ref.source_id in sources
+        e
+        for e in items
+        if by_ref[e.ref].disputes and source_for(e.ref, correction_scopes) in sources
     )
     if prior:
         matching = {e.ref for e in counts}
@@ -519,10 +544,12 @@ def _render(
     else:
         matching = {
             e.ref
-            for e in audit_support(claims, counts).values()
-            if e.ref.source_id not in disputed
+            for e in audit_support(
+                claims, counts, correction_scopes=correction_scopes
+            ).values()
+            if source_for(e.ref, correction_scopes) not in disputed
         }
-    disputed.update(ref.source_id for ref in matching)
+    disputed.update(source_for(ref, correction_scopes) for ref in matching)
     if disputed:
         # Never turn a disputed cause into a warning, even via optional inference.
         subject = _CONFLICT
@@ -586,7 +613,7 @@ def _render(
         # Show the counterevidence before the original claim.
         ordered.sort(
             key=lambda e: (
-                e.ref.source_id not in disputed,
+                source_for(e.ref, correction_scopes) not in disputed,
                 (not by_ref[e.ref].disputes) if prior else e.ref not in matching,
             )
         )
