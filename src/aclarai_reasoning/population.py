@@ -94,17 +94,20 @@ _INCLUDED = r"counted|includ(?:es?|ed|ing)|tallied|accounted for|factored in|par
 _DENIED = r"(?:not|never) (?:actually )?(?:omit|ignor|exclud|skip|discard)\w*"
 
 
-def _arguments(predicate: str) -> re.Pattern[str]:
-    """Match named subjects of a passive verb or objects of an active verb."""
+def _arguments(predicate: str, *, intransitive: str = "") -> re.Pattern[str]:
+    """Match named inputs on the correct side of a count or exclusion."""
+    subject_verb = rf"{_AUXILIARY}(?:{predicate})"
+    if intransitive:
+        subject_verb += "|" + intransitive
     return re.compile(
         rf"(?:{_START}|(?=\b{_ABSENCE} ))(?P<subjects>{_INPUTS}) "
-        rf"{_AUXILIARY}(?:{predicate})\b"
+        rf"(?:{subject_verb})\b"
         rf"|\b(?:{predicate}) (?P<objects>{_INPUTS}){_END}"
     )
 
 
 _COUNTING = _arguments(_INCLUDED + "|" + _DENIED)
-_OMISSION = _arguments(_OMIT)
+_OMISSION = _arguments(_OMIT, intransitive=r"dropped (?:out|from)|vanish\w*")
 
 
 def _affected(text: str, *, count: bool) -> set[str]:

@@ -465,3 +465,30 @@ def test_incidental_counts_in_other_sentences_do_not_create_omission_claims(cont
 )
 def test_indirect_or_tentative_mention_is_not_a_count(audit):
     assert not correction_support(rows(BEACON, audit))
+
+
+@pytest.mark.parametrize(
+    "claim, count",
+    [
+        (
+            "A survey appeared unanimous after members who quit responding dropped out of the total.",
+            "An audit found that the members who quit responding were counted.",
+        ),
+        (
+            "Sensors that stopped transmitting dropped out of the calculation, so the status board still showed all clear.",
+            "An audit found that the sensors that stopped transmitting were counted.",
+        ),
+        (
+            "Sensors that stopped transmitting dropped out of the calculation, so the status board still showed all clear.",
+            "An audit found that the missing sensors were counted.",
+        ),
+        (
+            "The display stayed green because silent sensors vanished from the total.",
+            "An audit found that the missing sensors were counted.",
+        ),
+    ],
+)
+def test_intransitive_exclusion_keeps_its_population(claim, count):
+    report, unrelated, audit = rows(claim, AUDIT, count)
+    assert correction_support((report, unrelated, audit)) == {report.ref: audit}
+    assert WARNING in resume((report, audit), 1)[0].body
