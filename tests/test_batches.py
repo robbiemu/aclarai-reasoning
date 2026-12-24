@@ -339,6 +339,8 @@ def test_unrelated_count_does_not_change_direct_or_resumed_synthesis(unrelated):
     [
         "Absent BEACONS were never excluded.",
         "Beacons were never excluded.",
+        "The silent beacons weren't omitted.",
+        "The audit didn't exclude the silent beacons.",
         "The missing beacons were included in the tally.",
         "The audit counted all the silent beacons as part of the total.",
     ],
@@ -411,3 +413,55 @@ def test_unrelated_or_negated_count_cannot_dispute_a_relative_clause(audit):
     claim = "The display stayed green because beacons that were silent were omitted from the total."
     assert not correction_support(rows(claim, audit))
     assert correction_support(rows(claim, CHECK))
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    ["silent beacons and missing ballots", "missing ballots and silent beacons"],
+)
+def test_each_population_can_share_a_count_or_an_omission(inputs):
+    claim, beacon, both, audit, count, shared = rows(
+        CLAIM,
+        BEACON,
+        BEACON.replace("silent beacons", inputs),
+        AUDIT,
+        CHECK,
+        f"An audit found that {inputs} were counted.",
+    )
+    assert correction_support((claim, beacon, shared)) == {
+        claim.ref: shared,
+        beacon.ref: shared,
+    }
+    assert correction_support((both, count)) == {both.ref: count}
+    assert correction_support((both, audit)) == {both.ref: audit}
+
+
+def test_contextual_count_does_not_name_the_omitted_population():
+    event, audit, count = rows(
+        BEACON.rstrip(".") + " after missing ballots were counted.", AUDIT, CHECK
+    )
+    assert not correction_support((event, audit))
+    assert correction_support((event, audit, count)) == {event.ref: count}
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        " Missing ballots were counted only once.",
+        " The missing ballots were counted outside the room.",
+    ],
+)
+def test_incidental_counts_in_other_sentences_do_not_create_omission_claims(context):
+    assert not correction_support(rows(BEACON + context, AUDIT))
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        "The missing signals from the beacons were counted.",
+        AUDIT + " It is unclear whether the silent beacons were counted.",
+        AUDIT + " Someone asked whether silent beacons were counted.",
+    ],
+)
+def test_indirect_or_tentative_mention_is_not_a_count(audit):
+    assert not correction_support(rows(BEACON, audit))

@@ -74,7 +74,7 @@ def disputes_omission(text: str) -> bool:
 _END_NAME = (
     r"is|are|was|were|have|has|had|did|do|will|would|never|not|belong\w*|"
     r"as|from|in|on|to|for|by|and|or|but|that|which|who|after|before|during|"
-    r"because|when|with|outside|left|dropped|vanished|counted|included|tallied"
+    r"because|when|with|outside|left|dropped|vanished|counted|included|tallied|omitted|excluded|ignored"
 )
 _WORD = rf"(?!(?:{_END_NAME}|the|a|an)\b)[\w-]+"
 _NAME = rf"{_WORD}(?: {_WORD}){{0,3}}"
@@ -83,42 +83,59 @@ _START = (
 )
 _END = rf"(?= (?:{_END_NAME})\b|[^\w\s-]|$)"
 _ABSENCE = rf"(?:{_ABSENT})"
-_PREFIX = re.compile(rf"\b{_ABSENCE} ({_NAME}){_END}")
-_POSTFIX = re.compile(
-    rf"{_START}({_NAME}) (?:that |which |who )?(?:(?:were|was|are|is) )?{_ABSENCE}\b"
+_QUALIFIER = rf" (?:that|which|who) (?:(?:were|was|are|is) )?{_ABSENCE}"
+_INPUT = rf"(?:(?:all|any) )?(?:the )?(?:{_ABSENCE} )?({_NAME})(?:{_QUALIFIER})?"
+_INPUTS = rf"{_INPUT}(?: and {_INPUT}){{0,3}}"
+_AUXILIARY = (
+    r"(?:were|was|are|is|(?:have|has|had) (?:in fact )?been) "
+    r"(?:(?:actually|also|indeed|already|properly|in fact) )?"
 )
-_INCLUDED = r"counted|included|tallied|accounted for|factored in|part of (?:the )?(?:total|denominator)"
-_DENIED = r"(?:not|never) (?:actually )?(?:omitted|ignored|excluded|skipped|discarded)"
-_PASSIVE = re.compile(
-    rf"(?:{_START}|\b{_ABSENCE} )(?:{_ABSENCE} )?({_NAME}) "
-    rf"(?:(?:that|which|who) (?:(?:were|was|are|is) )?{_ABSENCE} )?"
-    rf"(?:were|was|are|is|have been|has been|had been) "
-    rf"(?:(?:actually|also|indeed|already) )?(?:{_INCLUDED}|{_DENIED})\b"
-)
-_ACTIVE = re.compile(
-    rf"\b(?:counted|includes?|included|tallied|accounted for|factored in|"
-    rf"(?:not|never) (?:omit|ignore|exclude|skip|discard)\w*) "
-    rf"(?:(?:all|any) )?(?:the )?(?:{_ABSENCE} )?({_NAME}){_END}"
-)
+_INCLUDED = r"counted|includ(?:es?|ed|ing)|tallied|accounted for|factored in|part of (?:the )?(?:total|denominator)"
+_DENIED = r"(?:not|never) (?:actually )?(?:omit|ignor|exclud|skip|discard)\w*"
+
+
+def _arguments(predicate: str) -> re.Pattern[str]:
+    """Match named subjects of a passive verb or objects of an active verb."""
+    return re.compile(
+        rf"(?:{_START}|(?=\b{_ABSENCE} ))(?P<subjects>{_INPUTS}) "
+        rf"{_AUXILIARY}(?:{predicate})\b"
+        rf"|\b(?:{predicate}) (?P<objects>{_INPUTS}){_END}"
+    )
+
+
+_COUNTING = _arguments(_INCLUDED + "|" + _DENIED)
+_OMISSION = _arguments(_OMIT)
 
 
 def _affected(text: str, *, count: bool) -> set[str]:
-    """Extract only the named populations from the relevant clause."""
+    """Bind each named input to its own count or omission, including shared verbs."""
     names = set()
+    pattern = _COUNTING if count else _OMISSION
+    text = re.sub(r"\b(were|was|did)n['’]t\b", r"\1 not", text.casefold())
     for clause in re.split(
-        r"(?<=[.!?;,])\s+|\s+(?:and|but|while|whereas)\s+",
-        " ".join(text.casefold().split()),
+        r"(?<=[.!?;,])\s+|\s+(?:but|while|whereas|after|before)\s+",
+        " ".join(text.split()),
     ):
-        if count:
-            if has(
-                r"no|none|neither|never (?:actually )?(?:counted|included|tallied)",
+        if count and (
+            "?" in clause
+            or has(
+                _HYPOTHETICAL
+                + r"|no|none|neither|unconfirmed|never (?:actually )?(?:counted|included|tallied)",
                 clause,
-            ):
-                continue
-            if disputes_omission(clause):
-                names.update(_PASSIVE.findall(clause) or _ACTIVE.findall(clause))
-        elif has(_OMIT + "|" + _RESTRICT, clause):
-            names.update(_PREFIX.findall(clause) or _POSTFIX.findall(clause))
+            )
+            or not disputes_omission(clause)
+        ):
+            continue
+        for match in pattern.finditer(clause):
+            inputs = match["subjects"] or match["objects"]
+            for item in inputs.split(" and "):
+                # The missing signals *from* the beacons do not constitute
+                # a count of missing beacons. A denial can name its object
+                # directly ("beacons were never excluded").
+                if not has(_ABSENT, item) and not (count and has(_DENIED, match[0])):
+                    continue
+                if name := re.fullmatch(_INPUT, item):
+                    names.add(name[1])
     return names
 
 
