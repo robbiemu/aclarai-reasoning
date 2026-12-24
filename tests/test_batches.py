@@ -492,3 +492,28 @@ def test_intransitive_exclusion_keeps_its_population(claim, count):
     report, unrelated, audit = rows(claim, AUDIT, count)
     assert correction_support((report, unrelated, audit)) == {report.ref: audit}
     assert WARNING in resume((report, audit), 1)[0].body
+
+
+def test_old_conflict_orders_examples_across_sources():
+    scope = Scope("hindsight", "lab")
+
+    def fact(source, unit, text):
+        return Evidence(Ref(scope, source, unit, "r1"), text)
+
+    a = "An audit found that the missing ballots were counted."
+    b = "A systems audit found that the silent beacons were counted."
+    failure = "Three backup beacons failed to report."
+    items = (
+        fact("display", "3", failure),
+        fact("display", "4", b),
+        fact(
+            "survey",
+            "1",
+            "The survey likely looked unanimous because missing ballots were omitted.",
+        ),
+        fact("survey", "2", a),
+    )
+    old = prior_omission_checkpoint(items, group_id="joint")[0]
+    now = synthesize(items, group_id="joint")[0]
+    assert f"“{a}” “{b}”" in old.body
+    assert f"“{a}” “{failure}”" in now.body

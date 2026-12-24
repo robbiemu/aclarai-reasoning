@@ -587,7 +587,7 @@ def _render(
         ordered.sort(
             key=lambda e: (
                 e.ref.source_id not in disputed,
-                e.ref not in matching,
+                (not by_ref[e.ref].disputes) if prior else e.ref not in matching,
             )
         )
     examples = list(dict.fromkeys(_excerpt(e, keep_measurements=True) for e in ordered))
