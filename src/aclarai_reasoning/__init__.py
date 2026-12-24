@@ -12,6 +12,7 @@ from .synthesis import (
     BatchAnalysis,
     analyze_batch,
     finish_batches,
+    model_prompt,
     requires_correction,
     synthesize,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "compare",
     "consolidate_references",
     "finish_batches",
+    "model_prompt",
     "observation_support",
     "originals",
     "requires_correction",

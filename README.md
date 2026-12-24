@@ -172,6 +172,8 @@ and [license](https://github.com/robbiemu/aclarai-reasoning/blob/main/LICENSE).
 
 ## Resuming local analysis
 
-Use `originals` to obtain the verified, ordered independent evidence. Pass consecutive nonempty slices to `analyze_batch`. Store each `BatchAnalysis` privately with the matching source revision. Restore it with the contract helpers `to_dict` and `from_dict`. Check the current source authorization and revision again before using those results.
+Use `originals` to obtain the verified, ordered independent evidence. Pass consecutive nonempty slices to `analyze_batch`. Store each `BatchAnalysis` privately with the matching source revision. Keep the complete record together. Its versioned checksum binds the classifications to the evidence and detects accidental substitutions. Callers must still protect storage and trust the producer. Restore it with the contract helpers `to_dict` and `from_dict`. Check the current source authorization and revision again before using those results.
 
 Call `finish_batches(evidence, batches, group_id=...)` with every part in order. The reducer checks coverage against the complete evidence, applies corrections across slices and produces the same pages as a single local `synthesize` call. It never dispatches a model. Use `requires_correction` on the complete group before considering separate model requests.
+
+Use `model_prompt(ordered_originals)` to compare a candidate with a recorded request without running local analysis. It only formats the input. Eligibility checks and model dispatch still belong to the normal screened synthesis path.

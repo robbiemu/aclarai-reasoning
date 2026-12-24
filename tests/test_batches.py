@@ -11,6 +11,7 @@ from aclarai_reasoning import (
     analyze_batch,
     consolidate_references,
     finish_batches,
+    model_prompt,
     synthesize,
 )
 
@@ -90,3 +91,49 @@ def test_mismatched_revisions_and_incomplete_coverage_are_rejected():
             finish_batches((items[0], changed), (a, b))
     with pytest.raises(ValueError):
         analyze_batch(items[::-1])
+
+
+@pytest.mark.parametrize("count", [2, 25])
+@pytest.mark.parametrize("size", [1, 24, 25])
+def test_retraction_in_conditions_qualifies_both_overviews(count, size):
+    items = rows(*([RESULT] * (count - 1)), "The trial ran for 30 minutes.")
+    items = (
+        *items[:-1],
+        replace(
+            items[-1],
+            conditions="The reported improvement was retracted after calibration.",
+        ),
+    )
+    group = resume(items, size)
+    assert "premature" in next(p.body for p in group if p.kind == "synthesis")
+    pages = consolidate_references(items, (group,))
+    for kind in ("subject", "concept"):
+        page = next(p for p in pages if p.kind == kind)
+        assert "A correction changes" in page.body
+        assert "describes a benefit" not in page.body
+        assert page.citations == tuple(e.ref for e in items)
+
+
+def test_restored_classifications_are_bound_to_the_evidence():
+    items = rows(
+        "The survey looked unanimous because missing ballots were omitted.",
+        "An audit found that the missing ballots were counted.",
+    )
+    a, b = (to_dict(analyze_batch((item,))) for item in items)
+    b["facts"] = a["facts"]
+    parts = from_dict(tuple[BatchAnalysis, ...], json.loads(json.dumps([a, b])))
+    with pytest.raises(ValueError, match="changed"):
+        finish_batches(items, parts)
+
+
+def test_prompt_identity_matches_the_actual_adapter():
+    items = rows(RESULT, OTHER)
+    seen = []
+
+    def capture(prompt):
+        seen.append(prompt)
+        raise RuntimeError("captured")
+
+    with pytest.raises(RuntimeError, match="captured"):
+        synthesize(items[::-1], model=capture)
+    assert seen == [model_prompt(items)]

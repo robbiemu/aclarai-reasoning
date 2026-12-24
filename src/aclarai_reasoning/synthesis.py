@@ -28,8 +28,8 @@ class Reading:
     test: str
 
 
-def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
-    """Give the opt-in model no tools, references, metadata, or note channel."""
+def model_prompt(items: tuple[Evidence, ...]) -> str:
+    """Format ordered originals for identity checks. This does not authorize inference."""
     payload = json.dumps(
         [
             {"index": i, "text": e.text, "conditions": e.conditions}
@@ -48,7 +48,12 @@ def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
         "test, without predicting or inventing a result. The last three values are short plain-text "
         "strings in English. No Markdown or tools. Abstain with {} if insufficient evidence.\n"
     )
-    raw = model(prompt + payload)
+    return prompt + payload
+
+
+def _infer(items: tuple[Evidence, ...], model: Model) -> Reading:
+    """Give the opt-in model no tools, references, metadata, or note channel."""
+    raw = model(model_prompt(items))
     if not isinstance(raw, str) or len(raw) > 4096:
         raise ValueError("invalid model result")
     try:
@@ -232,9 +237,12 @@ class BatchAnalysis:
     facts: tuple[_Fact, ...]
 
 
-def _identity(items: tuple[Evidence, ...]) -> str:
+def _identity(items: tuple[Evidence, ...], facts: tuple[_Fact, ...]) -> str:
     data = json.dumps(
-        to_dict(items), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ["batch-analysis-v2", to_dict(items), to_dict(facts)],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
     )
     return hashlib.sha256(data.encode()).hexdigest()
 
@@ -257,7 +265,8 @@ def analyze_batch(items: tuple[Evidence, ...]) -> BatchAnalysis:
     resolved = originals(items)
     if not items or resolved.status != Status.COMPLETE or resolved.items != items:
         raise ValueError("expected ordered original evidence")
-    return BatchAnalysis(_identity(items), tuple(map(_classify, items)))
+    facts = tuple(map(_classify, items))
+    return BatchAnalysis(_identity(items, facts), facts)
 
 
 def finish_batches(
@@ -282,7 +291,7 @@ def finish_batches(
         if (
             not batch.facts
             or end > len(items)
-            or _identity(items[start:end]) != batch.digest
+            or _identity(items[start:end], batch.facts) != batch.digest
         ):
             raise ValueError("changed or out-of-order batch")
         features.extend(batch.facts)

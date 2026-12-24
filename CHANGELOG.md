@@ -2,6 +2,8 @@
 
 ## 0.4.2 · Resumable source analysis
 
+- Carry retractions in evidence conditions into subject and concept summaries.
+- Bind stored classifications to their evidence and support exact prompt matching without repeating local analysis.
 - Classify ordered slices of original evidence and check exact coverage on resume. Use the same source-wide conclusions, citations, concept links and comparisons as single-pass synthesis.
 
 ## 0.4.1 · Restored higher-tier documentation
