@@ -7,6 +7,7 @@ from .chats import summarize_chats
 from .drafts import write_chats
 from .evidence import observation_support, originals
 from .library import synthesize_chats
+from .population import correction_support
 from .references import consolidate_references
 from .synthesis import (
     BatchAnalysis,
@@ -25,6 +26,7 @@ __all__ = [
     "analyze_batch",
     "compare",
     "consolidate_references",
+    "correction_support",
     "finish_batches",
     "model_prompt",
     "observation_support",

@@ -225,6 +225,7 @@ class Point:
     frame: Frame | None
     term: str
     definition: str
+    contested_omission: bool = False
 
     @property
     def text(self) -> str:

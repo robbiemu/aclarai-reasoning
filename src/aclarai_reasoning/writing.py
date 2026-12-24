@@ -127,6 +127,8 @@ def account(p: Point) -> str:
 def comparison(points: Iterable[Point]) -> str:
     """Use only compatible reported outcomes for a directional conclusion."""
     records = list(points)
+    if any(p.contested_omission for p in records):
+        return "A correction changes how the earlier account can be used. An omission has not been established."
     if any(p.kind == "correction" for p in records):
         return "A correction changes how the earlier account can be used. Check the revised statement before relying on the original conclusion."
     if any(p.kind == "gap" for p in records):

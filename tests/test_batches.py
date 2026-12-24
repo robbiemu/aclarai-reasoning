@@ -10,8 +10,10 @@ from aclarai_reasoning import (
     BatchAnalysis,
     analyze_batch,
     consolidate_references,
+    correction_support,
     finish_batches,
     model_prompt,
+    requires_correction,
     synthesize,
 )
 
@@ -176,3 +178,89 @@ def test_partial_observation_cannot_reinstate_retracted_results(field):
         assert correction.ref in page.citations
         assert "A correction changes" in page.body
         assert "The reported benefit" not in page.body
+
+
+CLAIM = "The survey looked unanimous because missing ballots were omitted."
+AUDIT = "An audit found that the missing ballots were counted."
+CLOSED = "The survey closed after ten days."
+
+
+@pytest.mark.parametrize("include_audit", [False, True])
+def test_joint_observation_cites_and_explains_same_source_audit(include_audit):
+    claim, audit = rows(CLAIM, AUDIT)
+    audit = replace(audit, tags=("audited",))
+    other = Evidence(Ref(SCOPE, "b", "1", "r1"), CLOSED)
+    support = (claim, audit, other) if include_audit else (claim, other)
+    joint = synthesize(support)
+    direct = synthesize((other,))
+    groups = (resume((claim, audit), 1), direct, joint)
+    evidence = (claim, audit, other)
+    assert requires_correction(evidence)
+    pages = consolidate_references(evidence, groups)
+    assert pages == consolidate_references(evidence[::-1], groups[::-1])
+    affected = [p for p in pages if {claim.ref, other.ref} <= set(p.citations)]
+    assert {p.kind for p in affected} == {"synthesis", "topic", "subject", "concept"}
+    for page in affected:
+        assert set(page.citations) == {claim.ref, audit.ref, other.ref}
+        assert len(page.citations) == 3 and "audited" in page.tags
+        assert "The missing inputs never enter" not in page.body
+        if not include_audit or page.kind != "topic":
+            assert "An omission has not been established." in page.body
+    assert joint == synthesize(support)
+    assert next(p for p in pages if p.id == direct[0].id).citations == (other.ref,)
+
+
+def test_counting_statement_is_not_a_retraction_in_another_source():
+    claim, audit = rows(CLAIM, AUDIT)
+    other = Evidence(Ref(SCOPE, "b", "1", "r1"), CLOSED)
+    unrelated = replace(audit, ref=replace(audit.ref, source_id="b"))
+    evidence = (claim, other, unrelated)
+    assert not correction_support(evidence)
+    assert not requires_correction(evidence)
+    joint = synthesize((claim, other))
+    assert consolidate_references(evidence, (joint,)) == consolidate_references(
+        (claim, other), (joint,)
+    )
+    assert "The missing inputs never enter" in joint[0].body
+
+
+def test_corrections_are_deterministic_and_preserve_explicit_retractions():
+    claim, audit, later, tail = rows(CLAIM, AUDIT, AUDIT, CLOSED)
+    assert correction_support((later, audit, claim)) == {claim.ref: audit}
+    retraction = replace(tail, conditions="The result was retracted.")
+    expected = {e.ref: retraction for e in (claim, audit, retraction)}
+    assert correction_support((claim, audit, retraction)) == expected
+    assert correction_support((retraction, audit, claim)) == expected
+
+
+@pytest.mark.parametrize("cite_audit", [False, True])
+def test_ballot_audit_cannot_qualify_another_sources_beacon_claim(cite_audit):
+    claim, audit, closed = rows(CLAIM, AUDIT, CLOSED)
+    beacon = Evidence(
+        Ref(SCOPE, "beacon", "1", "r1"),
+        "The display stayed green because silent beacons were omitted from the total.",
+    )
+    detail = audit if cite_audit else closed
+    observation = synthesize((detail, beacon))
+    expected = consolidate_references((detail, beacon), (observation,))
+    # A contains both a disputed claim and a fact cited alongside B's claim.
+    # Only B's claim appears in this observation.
+    actual = consolidate_references((claim, audit, closed, beacon), (observation,))
+    assert actual == expected
+    assert all("An omission has not been established" not in p.body for p in actual)
+
+
+def test_audit_scope_does_not_depend_on_the_order_of_observations():
+    claim, audit, measure = rows(CLAIM, AUDIT, RESULT)
+    second = Evidence(Ref(SCOPE, "b", "1", "r1"), OTHER)
+    log = Evidence(Ref(SCOPE, "c", "1", "r1"), CLOSED)
+    records = (claim, audit, measure, second, log)
+    valid = synthesize((measure, second))
+    disputed = synthesize((claim, log))
+    pages = consolidate_references(records, (valid, disputed))
+    assert pages == consolidate_references(records[::-1], (disputed, valid))
+    related = [p for p in pages if second.ref in p.citations]
+    assert len(related) == 4
+    assert all(audit.ref not in p.citations for p in related)
+    assert all("An omission has not been established" not in p.body for p in related)
+    assert all(audit.ref in p.citations for p in pages if log.ref in p.citations)

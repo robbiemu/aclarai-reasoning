@@ -14,7 +14,7 @@ from .frames import _NEGATIVE, Frame, context_only, disputed_result, has, parse
 from .population import (
     biased_observation,
     confirms_membership,
-    contested_sources,
+    correction_support,
     disputes_omission,
 )
 
@@ -302,9 +302,7 @@ def finish_batches(
 
 def requires_correction(items: tuple[Evidence, ...]) -> bool:
     """Check cross-slice corrections before preparing any external request."""
-    return bool(contested_sources(items)) or any(
-        disputed_result(e.text, e.conditions) for e in items
-    )
+    return bool(correction_support(items))
 
 
 def _analyze(

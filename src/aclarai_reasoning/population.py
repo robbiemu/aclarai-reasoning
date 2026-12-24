@@ -2,7 +2,7 @@
 
 import re
 
-from aclarai_contracts import Evidence
+from aclarai_contracts import Evidence, Ref
 
 from .frames import context_only, disputed_result, has
 
@@ -68,14 +68,43 @@ def disputes_omission(text: str) -> bool:
     return False
 
 
+def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
+    """Map each affected original to one verified correction from its source.
+
+    A retraction qualifies the whole source. An audit only qualifies records
+    reporting an omission. Break ties in the same order as originals().
+    """
+    claims = {e.ref for e in items if biased_observation(e.text)}
+    accounts = {ref.source_id for ref in claims}
+    retractions: dict[str, Evidence] = {}
+    audits: dict[str, Evidence] = {}
+    for item in items:
+        source = item.ref.source_id
+        if disputed_result(item.text, item.conditions):
+            selected = retractions
+        elif source in accounts and disputes_omission(item.text):
+            selected = audits
+        else:
+            continue
+        if source not in selected or item.ref.unit_id < selected[source].ref.unit_id:
+            selected[source] = item
+    support = {}
+    for item in items:
+        ref = item.ref
+        if ref.source_id in retractions:
+            support[ref] = retractions[ref.source_id]
+        elif ref in claims and ref.source_id in audits:
+            support[ref] = audits[ref.source_id]
+    return support
+
+
 def contested_sources(items: tuple[Evidence, ...]) -> set[str]:
     """Corrections hold a related account within its original source."""
-    accounts = {e.ref.source_id for e in items if biased_observation(e.text)}
+    support = correction_support(items)
     return {
         e.ref.source_id
         for e in items
-        if e.ref.source_id in accounts
-        and (disputes_omission(e.text) or disputed_result(e.text, e.conditions))
+        if e.ref in support and biased_observation(e.text)
     }
 
 
@@ -91,7 +120,9 @@ def confirms_membership(detail: Evidence, incidents: tuple[Evidence, ...]) -> bo
         text,
         flags=re.IGNORECASE,
     )
-    qualified = re.sub(r"\bthe expected (?=\w)", "the required ", qualified, flags=re.I)
+    qualified = re.sub(
+        r"\bthe expected (?=\w)", "the required ", qualified, flags=re.IGNORECASE
+    )
     if (
         len(text) > 4000
         or not context_only(qualified)

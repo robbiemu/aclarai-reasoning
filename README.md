@@ -177,3 +177,5 @@ Use `originals` to obtain the verified, ordered independent evidence. Pass conse
 Call `finish_batches(evidence, batches, group_id=...)` with every part in order. The reducer checks coverage against the complete evidence, applies corrections across slices and produces the same pages as a single local `synthesize` call. It never dispatches a model. Use `requires_correction` on the complete group before considering separate model requests.
 
 Use `model_prompt(ordered_originals)` to compare a candidate with a recorded request without running local analysis. It only formats the input. Eligibility checks and model dispatch still belong to the normal screened synthesis path.
+
+Use `correction_support(items)` on the complete, verified originals for the relevant sources. It maps affected references to one correcting fact per source. An explicit retraction applies source-wide. A counting audit applies only to observations citing an omission claim from the same source. Recheck these citations before publication.
