@@ -2,7 +2,7 @@
 
 ## 0.4.2 · Resumable source analysis
 
-- Carry retractions in evidence conditions into subject and concept summaries.
+- Carry retractions in evidence conditions into subject and concept summaries. Qualify joint readings that cite only the original claim and include the correcting evidence in the combined view.
 - Bind stored classifications to their evidence and support exact prompt matching without repeating local analysis.
 - Classify ordered slices of original evidence and check exact coverage on resume. Use the same source-wide conclusions, citations, concept links and comparisons as single-pass synthesis.
 

@@ -182,7 +182,7 @@ def classification(
 ) -> str:
     """Keep attribution separate from what a sentence appears to assert."""
     # A condition can retract the result even when this line only asks a question.
-    if disputed_result("", conditions):
+    if not role and disputed_result(text, conditions):
         return "correction"
     if text.endswith(("?", "？")):
         return "question"
@@ -199,7 +199,7 @@ def classification(
             )
             else "reply"
         )
-    if disputed_result(text) or has(_CORRECTION, text):
+    if (role and disputed_result(text)) or has(_CORRECTION, text):
         return "correction"
     if _DECISION.match(text):
         return "decision"

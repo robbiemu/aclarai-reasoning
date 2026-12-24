@@ -137,3 +137,42 @@ def test_prompt_identity_matches_the_actual_adapter():
     with pytest.raises(RuntimeError, match="captured"):
         synthesize(items[::-1], model=capture)
     assert seen == [model_prompt(items)]
+
+
+@pytest.mark.parametrize("field", ["text", "conditions"])
+def test_partial_observation_cannot_reinstate_retracted_results(field):
+    a, alternative, tail = rows(
+        RESULT,
+        "Fixed retries improved continuity during brief failures.",
+        "The trial ran for 30 minutes.",
+    )
+    correction = replace(
+        tail,
+        **{field: "The improvement was retracted after calibration."},
+        tags=("review",),
+    )
+    b = Evidence(Ref(SCOPE, "b", "1", "r1"), OTHER)
+    source = (a, alternative, correction)
+    joint = synthesize((a, b))
+    valid = synthesize((b,))
+    groups = (resume(source, 1), valid, joint)
+    pages = consolidate_references((*source, b), groups)
+    assert pages == consolidate_references((b, *source[::-1]), groups[::-1])
+    assert any(p.id == valid[0].id and "The evidence favors" in p.body for p in pages)
+    for kind in ("synthesis", "topic"):
+        before = next(p for p in joint if p.kind == kind)
+        page = next(
+            p
+            for p in pages
+            if p.kind == kind and a.ref in p.citations and b.ref in p.citations
+        )
+        assert correction.ref not in before.citations
+        assert set(page.citations) == {a.ref, b.ref, correction.ref}
+        assert "review" in page.tags
+        assert "A correction changes" in page.body
+        assert "The evidence favors" not in page.body
+    for title in ("Adaptive retries", "Retry strategies"):
+        page = next(p for p in pages if p.title == title)
+        assert correction.ref in page.citations
+        assert "A correction changes" in page.body
+        assert "The reported benefit" not in page.body

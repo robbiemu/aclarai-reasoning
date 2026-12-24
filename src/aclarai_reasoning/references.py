@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from aclarai_contracts import Evidence, Page, Status
 
 from .evidence import originals
+from .frames import disputed_result
 from .themes import Point, facet, identity, key, point
 from .writing import comparison, context, link, quote, strongest
 
@@ -34,6 +35,55 @@ def _page(
     tags = tuple(sorted({t for p in points for t in p.evidence.tags}))
     return Page(
         code, title, "\n\n".join(blocks), kind, tuple(p.ref for p in points), tags
+    )
+
+
+def _qualify_partial(group: _Group, corrections: dict[str, Point]) -> _Group:
+    """A joint observation may cite only the positive part of a retracted source.
+
+    Cite one verified correction per affected source in the combined view.
+    The private group, including its original support and links, stays intact.
+    """
+    if not corrections:
+        return group
+    refs = set(group.synthesis.citations)
+    missing = tuple(
+        corrections[source]
+        for source in sorted({ref.source_id for ref in refs} & corrections.keys())
+        if corrections[source].ref not in refs
+    )
+    if not missing:
+        return group
+    points = group.points + missing
+    warning = comparison(missing)
+    check = "Check the original observations against the correction before combining results."
+    subject = link(group.subject.id, group.subject.title)
+    question = link(group.topic.id, group.topic.title)
+    source = group.synthesis
+    topic = group.topic
+    return replace(
+        group,
+        points=points,
+        synthesis=_page(
+            "synthesis",
+            source.id,
+            source.title,
+            [
+                "### Interpretation",
+                warning,
+                "### Proposed test",
+                check,
+                f"{subject} · {question}",
+            ],
+            points,
+        ),
+        topic=_page(
+            "topic",
+            topic.id,
+            topic.title,
+            [warning, f"**Pending test** — {check}", link(source.id, "Evidence")],
+            points,
+        ),
     )
 
 
@@ -156,6 +206,10 @@ def consolidate_references(
     if verified.status != Status.COMPLETE:
         raise ValueError("incomplete reference inventory")
     by_ref = {e.ref: point(e) for e in verified.items}
+    corrections: dict[str, Point] = {}
+    for e in verified.items:
+        if disputed_result(e.text, e.conditions):
+            corrections.setdefault(e.ref.source_id, by_ref[e.ref])
     records = {e.ref for e in evidence}
     output = []
     analyses = []
@@ -187,6 +241,7 @@ def consolidate_references(
             kinds.get("concept"),
             tuple(by_ref[r] for r in refs),
         )
+        item = _qualify_partial(item, corrections)
         analyses.append(item)
         if desc := _definition(item):
             definitions[key(_name(item))].add(desc)
