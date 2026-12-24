@@ -11,6 +11,7 @@ from aclarai_contracts import Evidence, Page, Ref, Status
 from .evidence import originals
 from .frames import disputed_result
 from .population import correction_support
+from .synthesis import _CONFLICT, refresh_omission_group
 from .themes import Point, facet, identity, key, point
 from .writing import comparison, context, link, quote, strongest
 
@@ -49,7 +50,7 @@ def _page(
 def _qualify_partial(group: _Group, corrections: dict[Ref, Point]) -> _Group:
     """A joint observation can omit a retraction or a correcting audit.
 
-    Cite one verified correction per affected source in the combined view.
+    Cite each applicable correction once, in stable source and unit order.
     The private group, including its original support and links, stays intact.
     """
     refs = set(group.synthesis.citations)
@@ -63,7 +64,7 @@ def _qualify_partial(group: _Group, corrections: dict[Ref, Point]) -> _Group:
     missing = tuple(
         sorted(
             (p for ref, p in applicable.items() if ref not in refs),
-            key=lambda p: p.ref.source_id,
+            key=lambda p: (p.ref.source_id, p.ref.unit_id),
         )
     )
     if not missing:
@@ -258,6 +259,16 @@ def consolidate_references(
             or any(p.origin != "derived" or p.citations != refs for p in group)
         ):
             raise ValueError("inconsistent source citations")
+        # A prior release could store a false conflict inside a group that
+        # already cited an unrelated audit. The combined cache refresh must
+        # repair this too, without touching the pinned private group.
+        if kinds["subject"].title == _CONFLICT and not any(
+            ref in support for ref in refs
+        ):
+            refreshed = refresh_omission_group(
+                kinds["synthesis"], tuple(by_ref[r].evidence for r in refs)
+            )
+            kinds = {p.kind: p for p in refreshed}
         item = _Group(
             kinds["synthesis"],
             kinds["topic"],

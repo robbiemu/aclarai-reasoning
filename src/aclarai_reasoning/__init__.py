@@ -14,6 +14,7 @@ from .synthesis import (
     analyze_batch,
     finish_batches,
     model_prompt,
+    prior_omission_checkpoint,
     requires_correction,
     synthesize,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "model_prompt",
     "observation_support",
     "originals",
+    "prior_omission_checkpoint",
     "requires_correction",
     "risks",
     "summarize_chats",

@@ -12,9 +12,10 @@ from aclarai_contracts import Evidence, Page, Status, to_dict
 from .evidence import originals
 from .frames import _NEGATIVE, Frame, context_only, disputed_result, has, parse
 from .population import (
+    audit_support,
     biased_observation,
     confirms_membership,
-    correction_support,
+    contested_sources,
     disputes_omission,
 )
 
@@ -302,7 +303,11 @@ def finish_batches(
 
 def requires_correction(items: tuple[Evidence, ...]) -> bool:
     """Check cross-slice corrections before preparing any external request."""
-    return bool(correction_support(items))
+    # Keep the original campaign exclusions even when an ambiguous count
+    # cannot support a published correction.
+    return any(disputed_result(e.text, e.conditions) for e in items) or bool(
+        contested_sources(items)
+    )
 
 
 def _analyze(
@@ -453,11 +458,38 @@ def synthesize(
     )
 
 
+_CONFLICT = "Conflicting accounts of the result"
+
+
+def prior_omission_checkpoint(
+    evidence: tuple[Evidence, ...], *, group_id: str
+) -> tuple[Page, ...]:
+    """Reproduce earlier private bytes for exact verification only. Never publish them."""
+    resolved = originals(evidence)
+    if resolved.status != Status.COMPLETE or not resolved.items:
+        return ()
+    items = resolved.items
+    return _render(items, tuple(map(_classify, items)), group_id, None, prior=True)
+
+
+def refresh_omission_group(
+    source: Page, items: tuple[Evidence, ...]
+) -> tuple[Page, ...]:
+    """Reinterpret a stale conflict in the combined view, keeping its generated IDs."""
+    match = re.fullmatch(r"derived-synthesis-([0-9a-f]{20})", source.id)
+    if not match:
+        raise ValueError("invalid omission group")
+    return _render(items, tuple(map(_classify, items)), "", None, digest=match[1])
+
+
 def _render(
     items: tuple[Evidence, ...],
     facts: tuple[_Fact, ...],
     group_id: str,
     model: Model | None,
+    *,
+    prior: bool = False,
+    digest: str = "",
 ) -> tuple[Page, ...]:
     if any(
         re.fullmatch(
@@ -469,15 +501,30 @@ def _render(
     ):
         return ()
     by_ref = {e.ref: f for e, f in zip(items, facts, strict=True)}
-    incidents = {ref.source_id for ref, f in by_ref.items() if f.incident}
+    claims = tuple(e for e in items if by_ref[e.ref].incident)
+    sources = {e.ref.source_id for e in claims}
     disputed = {
         ref.source_id
         for ref, f in by_ref.items()
-        if ref.source_id in incidents and (f.disputes or f.correction)
+        if ref.source_id in sources and f.correction
     }
+    counts = tuple(
+        e for e in items if by_ref[e.ref].disputes and e.ref.source_id in sources
+    )
+    if prior:
+        matching = {e.ref for e in counts}
+        if not matching and not disputed:
+            return ()
+    else:
+        matching = {
+            e.ref
+            for e in audit_support(claims, counts).values()
+            if e.ref.source_id not in disputed
+        }
+    disputed.update(ref.source_id for ref in matching)
     if disputed:
         # Never turn a disputed cause into a warning, even via optional inference.
-        subject = "Conflicting accounts of the result"
+        subject = _CONFLICT
         concept = "Evidence correction"
         question = "Which inputs contributed to the reported result?"
         reading = Reading(
@@ -498,11 +545,14 @@ def _render(
         subject, concept, question, reading = _analyze(items, facts)
         if not subject:
             return ()
-        if model:
+        if model and not counts:
             reading = _infer(items, model)
     authority = to_dict(items[0].ref.scope)
     key = [authority, group_id or sorted({e.ref.source_id for e in items})]
-    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:20]
+    digest = (
+        digest
+        or hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:20]
+    )
     refs = tuple(e.ref for e in items)
     tags = tuple(sorted({tag for e in items for tag in e.tags}))
 
@@ -521,9 +571,7 @@ def _render(
     reported = [
         e
         for e in items
-        if not by_ref[e.ref].tentative
-        or by_ref[e.ref].correction
-        or (e.ref.source_id in disputed and by_ref[e.ref].disputes)
+        if not by_ref[e.ref].tentative or by_ref[e.ref].correction or e.ref in matching
     ]
     ordered = (
         sorted(reported, key=lambda e: by_ref[e.ref].rank) if reported else list(items)
@@ -533,7 +581,7 @@ def _render(
         ordered.sort(
             key=lambda e: (
                 e.ref.source_id not in disputed,
-                not by_ref[e.ref].disputes,
+                e.ref not in matching,
             )
         )
     examples = list(dict.fromkeys(_excerpt(e, keep_measurements=True) for e in ordered))

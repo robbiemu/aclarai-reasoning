@@ -68,43 +68,115 @@ def disputes_omission(text: str) -> bool:
     return False
 
 
-def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
-    """Map each affected original to one verified correction from its source.
+# Keep the name of the omitted population, including modifiers. The broader
+# categories used to suggest a similar risk (e.g. reports) are not identities.
+_END_NAME = (
+    r"is|are|was|were|have|has|had|did|do|will|would|never|not|belong\w*|"
+    r"from|in|on|to|for|by|and|or|but|that|which|who|after|before|during|"
+    r"because|when|with|outside|left|dropped|vanished|counted|included|tallied"
+)
+_POPULATION = re.compile(
+    rf"\b(?:{_ABSENT})\s+(?!(?:{_END_NAME})\b)"
+    rf"([\w-]+(?:\s+[\w-]+){{0,3}}?)(?=\s+(?:{_END_NAME})\b|[^\w\s-]|$)"
+)
+_POSTFIX = re.compile(
+    rf"\b([\w-]+)\s+(?:that|which|who|were|was|are|is)\s+(?:{_ABSENT})\b"
+)
+_DENIAL = re.compile(
+    r"\b([\w-]+)\s+(?:were|was|are|is)\s+(?:not|never)\s+(?:actually )?"
+    r"(?:omitted|ignored|excluded|skipped|discarded)\b"
+)
 
-    A retraction qualifies the whole source. An audit only qualifies records
-    reporting an omission. Break ties in the same order as originals().
-    """
-    claims = {e.ref for e in items if biased_observation(e.text)}
-    accounts = {ref.source_id for ref in claims}
+
+def _populations(text: str) -> set[str]:
+    """Identify named inputs such as 'silent beacons' or 'jobs that never ran'."""
+    text = " ".join(text.casefold().split())
+    return (
+        set(_POPULATION.findall(text))
+        or set(_POSTFIX.findall(text))
+        or set(_DENIAL.findall(text))
+    )
+
+
+def _affected(text: str, *, count: bool) -> set[str]:
+    """Do not attach a count to a population mentioned only in surrounding prose."""
+    names = set()
+    for clause in re.split(
+        r"(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+", text, flags=re.IGNORECASE
+    ):
+        if count:
+            relevant = disputes_omission(clause)
+        else:
+            relevant = has(_OMIT + "|" + _RESTRICT, clause)
+        if relevant:
+            names.update(_populations(clause))
+    return names
+
+
+def audit_support(
+    claims: tuple[Evidence, ...], audits: tuple[Evidence, ...]
+) -> dict[Ref, Evidence]:
+    """Index counts by source and named population before breaking ties."""
+    if not claims or not audits:
+        return {}
+    index: dict[tuple[str, str], Evidence] = {}
+    for audit in audits:
+        for name in _affected(audit.text, count=True):
+            key = audit.ref.source_id, name
+            if key not in index or audit.ref.unit_id < index[key].ref.unit_id:
+                index[key] = audit
+    support = {}
+    for claim in claims:
+        matches = (
+            index[(claim.ref.source_id, name)]
+            for name in _affected(claim.text, count=False)
+            if (claim.ref.source_id, name) in index
+        )
+        if chosen := min(matches, key=lambda e: e.ref.unit_id, default=None):
+            support[claim.ref] = chosen
+    return support
+
+
+def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
+    """Select one same-population audit per claim. Retractions override the source."""
     retractions: dict[str, Evidence] = {}
-    audits: dict[str, Evidence] = {}
     for item in items:
         source = item.ref.source_id
-        if disputed_result(item.text, item.conditions):
-            selected = retractions
-        elif source in accounts and disputes_omission(item.text):
-            selected = audits
-        else:
-            continue
-        if source not in selected or item.ref.unit_id < selected[source].ref.unit_id:
-            selected[source] = item
-    support = {}
-    for item in items:
-        ref = item.ref
-        if ref.source_id in retractions:
-            support[ref] = retractions[ref.source_id]
-        elif ref in claims and ref.source_id in audits:
-            support[ref] = audits[ref.source_id]
+        if disputed_result(item.text, item.conditions) and (
+            source not in retractions
+            or item.ref.unit_id < retractions[source].ref.unit_id
+        ):
+            retractions[source] = item
+    claims = tuple(
+        e
+        for e in items
+        if e.ref.source_id not in retractions and biased_observation(e.text)
+    )
+    accounts = {e.ref.source_id for e in claims}
+    audits = tuple(
+        e for e in items if e.ref.source_id in accounts and disputes_omission(e.text)
+    )
+    support = audit_support(claims, audits)
+    support.update(
+        (e.ref, retractions[e.ref.source_id])
+        for e in items
+        if e.ref.source_id in retractions
+    )
     return support
 
 
 def contested_sources(items: tuple[Evidence, ...]) -> set[str]:
-    """Corrections hold a related account within its original source."""
-    support = correction_support(items)
+    """Conservatively withhold transfers when a count may refer to the incident.
+
+    A generic count (e.g. devices vs stations) is reason to abstain from
+    proposing edits. It is insufficient evidence to publish a correction.
+    """
+    claims = {e.ref.source_id for e in items if biased_observation(e.text)}
     return {
         e.ref.source_id
         for e in items
-        if e.ref in support and biased_observation(e.text)
+        if e.ref.source_id in claims
+        and (disputed_result(e.text, e.conditions) or disputes_omission(e.text))
     }
 
 

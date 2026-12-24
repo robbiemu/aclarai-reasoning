@@ -178,4 +178,8 @@ Call `finish_batches(evidence, batches, group_id=...)` with every part in order.
 
 Use `model_prompt(ordered_originals)` to compare a candidate with a recorded request without running local analysis. It only formats the input. Eligibility checks and model dispatch still belong to the normal screened synthesis path.
 
-Use `correction_support(items)` on the complete, verified originals for the relevant sources. It maps affected references to one correcting fact per source. An explicit retraction applies source-wide. A counting audit applies only to observations citing an omission claim from the same source. Recheck these citations before publication.
+Use `correction_support(items)` on the complete, verified originals for the relevant sources. It maps each affected reference to one correcting fact. An explicit retraction applies source-wide. Counting audits must name the same missing population in the same source. If several audits match, the smallest unit ID wins. An observation that cites two different claims can need two different audits. Recheck these citations before publication.
+
+Matching uses explicit names in the English evidence. It recognizes “silent beacons” and “missing beacons” as the same population and keeps “backup beacons” separate. It does not resolve pronouns or infer synonyms. An ambiguous count can still block a proposed edit or model request without becoming a published correction.
+
+Use `prior_omission_checkpoint` only to compare historical private pages against their original receipts. Publish the current reading after verification.

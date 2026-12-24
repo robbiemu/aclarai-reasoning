@@ -13,6 +13,7 @@ from aclarai_reasoning import (
     correction_support,
     finish_batches,
     model_prompt,
+    prior_omission_checkpoint,
     requires_correction,
     synthesize,
 )
@@ -264,3 +265,87 @@ def test_audit_scope_does_not_depend_on_the_order_of_observations():
     assert all(audit.ref not in p.citations for p in related)
     assert all("An omission has not been established" not in p.body for p in related)
     assert all(audit.ref in p.citations for p in pages if log.ref in p.citations)
+
+
+BEACON = "The display stayed green because silent beacons were omitted from the total."
+CHECK = "A systems audit found that the silent beacons were counted."
+WARNING = "An omission has not been established."
+
+
+@pytest.mark.parametrize("audits", [(AUDIT,), (AUDIT, CHECK), (CHECK, AUDIT)])
+@pytest.mark.parametrize("ballot", [CLAIM, CLOSED])
+def test_joint_beacon_synthesis_only_cites_a_matching_audit(ballot, audits):
+    mixed = rows(ballot, BEACON, *audits)
+    beacon = mixed[1]
+    log = Evidence(Ref(SCOPE, "log", "0", "r1"), "The beacon test ran for two hours.")
+    joint = synthesize((beacon, log))
+    groups = (resume(mixed, 1), synthesize((log,)), joint)
+    pages = consolidate_references((*mixed, log), groups)
+    assert pages == consolidate_references((log, *mixed[::-1]), groups[::-1])
+    page = next(p for p in pages if p.id == joint[0].id)
+    expected = {beacon.ref, log.ref} | {e.ref for e in mixed if e.text == CHECK}
+    assert set(page.citations) == expected
+    assert (WARNING in page.body) == (CHECK in audits)
+    assert ("The missing inputs never enter" in page.body) == (CHECK not in audits)
+
+
+def test_both_correcting_audits_from_one_parent_are_cited_in_unit_order():
+    ballot, beacon, check, audit, duplicate = items = rows(
+        CLAIM, BEACON, CHECK, AUDIT, CHECK
+    )
+    assert correction_support(items[::-1]) == {ballot.ref: audit, beacon.ref: check}
+    joint = synthesize((ballot, beacon))
+    pages = consolidate_references(items, (joint,))
+    assert all(
+        page.citations == (ballot.ref, beacon.ref, check.ref, audit.ref)
+        for page in pages
+    )
+    retraction = replace(duplicate, conditions="The result was retracted.")
+    assert all(
+        e == retraction for e in correction_support((*items[:-1], retraction)).values()
+    )
+
+
+@pytest.mark.parametrize(
+    "unrelated",
+    [
+        "An audit found that the silent sensors were counted.",
+        "An audit found that the missing ballots were counted. Silent beacons were nearby.",
+        "An audit found that the silent backup beacons were counted.",
+    ],
+)
+def test_unrelated_count_does_not_change_direct_or_resumed_synthesis(unrelated):
+    mixed = rows(BEACON, unrelated)
+    assert not correction_support(mixed)
+    assert requires_correction(mixed)  # Preserve the policy for optional inference.
+    fresh = synthesize(
+        mixed, group_id="group", model=lambda _: pytest.fail("model invoked")
+    )
+    assert resume(mixed, 1) == fresh
+    assert WARNING not in fresh[0].body
+    old = prior_omission_checkpoint(mixed, group_id="group")
+    assert WARNING in old[0].body
+    assert consolidate_references(mixed, (old,)) == consolidate_references(
+        mixed, (fresh,)
+    )
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        "Absent BEACONS were never excluded.",
+        "Beacons were never excluded.",
+        "The missing beacons were included in the tally.",
+    ],
+)
+def test_count_matches_the_population_across_absence_phrasing(audit):
+    beacon, count = rows(BEACON, audit)
+    assert correction_support((count, beacon)) == {beacon.ref: count}
+    assert WARNING in resume((beacon, count), 1)[0].body
+
+
+def test_direct_counterexample_uses_the_relevant_count_even_when_both_are_cited():
+    pages = resume(rows(BEACON, AUDIT, CHECK), 1)
+    assert WARNING in pages[0].body
+    assert CHECK in pages[0].body and AUDIT not in pages[0].body
+    assert CHECK in pages[-1].body
