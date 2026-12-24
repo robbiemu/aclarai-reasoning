@@ -8,16 +8,26 @@ from .drafts import write_chats
 from .evidence import observation_support, originals
 from .library import synthesize_chats
 from .references import consolidate_references
-from .synthesis import synthesize
+from .synthesis import (
+    BatchAnalysis,
+    analyze_batch,
+    finish_batches,
+    requires_correction,
+    synthesize,
+)
 
 __all__ = [
     "API_VERSION",
+    "BatchAnalysis",
     "Comparison",
     "Risk",
+    "analyze_batch",
     "compare",
     "consolidate_references",
+    "finish_batches",
     "observation_support",
     "originals",
+    "requires_correction",
     "risks",
     "summarize_chats",
     "synthesize",

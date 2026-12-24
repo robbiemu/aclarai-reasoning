@@ -1,5 +1,9 @@
 # aclarai-reasoning changelog
 
+## 0.4.2 · Resumable source analysis
+
+- Classify ordered slices of original evidence and check exact coverage on resume. Use the same source-wide conclusions, citations, concept links and comparisons as single-pass synthesis.
+
 ## 0.4.1 · Restored higher-tier documentation
 
 - Build Tier 2 summaries and Tier 3 concept and subject pages directly from attributed conversations. Preserve exact citations, separate conflicting definitions and compare reported outcomes.

@@ -1,7 +1,7 @@
 # aclarai-reasoning
 
 This Python 3.11+ library selects attributed excerpts, connects related chats and prepares evidence syntheses for review. It contains no graph drivers, network clients or vault access. The
-0.4.1 coordinated beta uses `API_VERSION = 1` and requires
+0.4.2 coordinated beta uses `API_VERSION = 1` and requires
 `aclarai-contracts==0.4.0`. Release versions and interface versions are independent.
 
 ## Installation
@@ -11,10 +11,10 @@ component. For standalone use, install it from the coordinated wheelhouse
 in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.1
+python -m pip install --no-index --find-links ./wheels aclarai-reasoning==0.4.2
 ```
 
-Once published, `python -m pip install aclarai-reasoning==0.4.1` installs
+Once published, `python -m pip install aclarai-reasoning==0.4.2` installs
 the same release from PyPI. The optional `[prompts]` extra adds PyYAML for
 rendering legacy subject and claim evaluation prompts. The `[clustering]`
 extra adds NumPy and scikit-learn for matrix preparation and the built-in
@@ -169,3 +169,9 @@ checkout. When using a local wheelhouse, add
 `--no-index --find-links ./wheels` and include the build dependencies.
 See the [changelog](https://github.com/robbiemu/aclarai-reasoning/blob/main/CHANGELOG.md)
 and [license](https://github.com/robbiemu/aclarai-reasoning/blob/main/LICENSE).
+
+## Resuming local analysis
+
+Use `originals` to obtain the verified, ordered independent evidence. Pass consecutive nonempty slices to `analyze_batch`. Store each `BatchAnalysis` privately with the matching source revision. Restore it with the contract helpers `to_dict` and `from_dict`. Check the current source authorization and revision again before using those results.
+
+Call `finish_batches(evidence, batches, group_id=...)` with every part in order. The reducer checks coverage against the complete evidence, applies corrections across slices and produces the same pages as a single local `synthesize` call. It never dispatches a model. Use `requires_correction` on the complete group before considering separate model requests.
