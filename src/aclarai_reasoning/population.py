@@ -1,6 +1,7 @@
 """Transfer a population-selection mechanism only with a matching decision rule."""
 
 import re
+from collections.abc import Mapping
 
 from aclarai_contracts import Evidence, Ref
 
@@ -142,35 +143,52 @@ def _affected(text: str, *, count: bool) -> set[str]:
     return names
 
 
+Scopes = Mapping[str, str] | None
+Source = tuple[bool, str]
+
+
+def source_for(ref: Ref, correction_scopes: Scopes) -> Source:
+    """Use only an explicit verified join. Preserve native references everywhere."""
+    if correction_scopes and ref.source_id in correction_scopes:
+        return True, correction_scopes[ref.source_id]
+    return False, ref.source_id
+
+
 def audit_support(
-    claims: tuple[Evidence, ...], audits: tuple[Evidence, ...]
+    claims: tuple[Evidence, ...],
+    audits: tuple[Evidence, ...],
+    *,
+    correction_scopes: Scopes = None,
 ) -> dict[Ref, Evidence]:
     """Index counts by source and named population before breaking ties."""
     if not claims or not audits:
         return {}
-    index: dict[tuple[str, str], Evidence] = {}
+    index: dict[tuple[Source, str], Evidence] = {}
     for audit in audits:
         for name in _affected(audit.text, count=True):
-            key = audit.ref.source_id, name
+            key = source_for(audit.ref, correction_scopes), name
             if key not in index or audit.ref.unit_id < index[key].ref.unit_id:
                 index[key] = audit
     support = {}
     for claim in claims:
+        source = source_for(claim.ref, correction_scopes)
         matches = (
-            index[(claim.ref.source_id, name)]
+            index[(source, name)]
             for name in _affected(claim.text, count=False)
-            if (claim.ref.source_id, name) in index
+            if (source, name) in index
         )
         if chosen := min(matches, key=lambda e: e.ref.unit_id, default=None):
             support[claim.ref] = chosen
     return support
 
 
-def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
+def correction_support(
+    items: tuple[Evidence, ...], *, correction_scopes: Scopes = None
+) -> dict[Ref, Evidence]:
     """Select one same-population audit per claim. Retractions override the source."""
-    retractions: dict[str, Evidence] = {}
+    retractions: dict[Source, Evidence] = {}
     for item in items:
-        source = item.ref.source_id
+        source = source_for(item.ref, correction_scopes)
         if disputed_result(item.text, item.conditions) and (
             source not in retractions
             or item.ref.unit_id < retractions[source].ref.unit_id
@@ -179,33 +197,43 @@ def correction_support(items: tuple[Evidence, ...]) -> dict[Ref, Evidence]:
     claims = tuple(
         e
         for e in items
-        if e.ref.source_id not in retractions and biased_observation(e.text)
+        if source_for(e.ref, correction_scopes) not in retractions
+        and biased_observation(e.text)
     )
-    accounts = {e.ref.source_id for e in claims}
+    accounts = {source_for(e.ref, correction_scopes) for e in claims}
     audits = tuple(
-        e for e in items if e.ref.source_id in accounts and disputes_omission(e.text)
-    )
-    support = audit_support(claims, audits)
-    support.update(
-        (e.ref, retractions[e.ref.source_id])
+        e
         for e in items
-        if e.ref.source_id in retractions
+        if source_for(e.ref, correction_scopes) in accounts
+        and disputes_omission(e.text)
     )
+    support = audit_support(claims, audits, correction_scopes=correction_scopes)
+    for item in items:
+        if retraction := retractions.get(source_for(item.ref, correction_scopes)):
+            support[item.ref] = retraction
     return support
 
 
-def contested_sources(items: tuple[Evidence, ...]) -> set[str]:
+def contested_sources(
+    items: tuple[Evidence, ...], *, correction_scopes: Scopes = None
+) -> set[str]:
     """Conservatively withhold transfers when a count may refer to the incident.
 
     A generic count (e.g. devices vs stations) is reason to abstain from
     proposing edits. It is insufficient evidence to publish a correction.
     """
-    claims = {e.ref.source_id for e in items if biased_observation(e.text)}
-    return {
-        e.ref.source_id
+    claims = {e.ref for e in items if biased_observation(e.text)}
+    sources = {source_for(ref, correction_scopes) for ref in claims}
+    disputed = {
+        source_for(e.ref, correction_scopes)
         for e in items
-        if e.ref.source_id in claims
+        if source_for(e.ref, correction_scopes) in sources
         and (disputed_result(e.text, e.conditions) or disputes_omission(e.text))
+    }
+    return {
+        ref.source_id
+        for ref in claims
+        if source_for(ref, correction_scopes) in disputed
     }
 
 

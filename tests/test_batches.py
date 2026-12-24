@@ -517,3 +517,36 @@ def test_old_conflict_orders_examples_across_sources():
     now = synthesize(items, group_id="joint")[0]
     assert f"“{a}” “{b}”" in old.body
     assert f"“{a}” “{failure}”" in now.body
+
+
+@pytest.mark.parametrize("correction", [AUDIT, "The reported result was retracted."])
+def test_verified_join_is_the_only_shared_correction_scope(correction):
+    # An independent source may even have the same string ID as the turn.
+    (claim,) = rows(CLAIM)
+    check = Evidence(Ref(SCOPE, "b", "001", "r1"), correction)
+    independent = Evidence(Ref(SCOPE, "turn", "002", "r1"), CLAIM)
+    scopes = {"a": "turn", "b": "turn"}
+    pair = (claim, check)
+    all_items = (*pair, independent)
+    assert claim.ref not in correction_support(all_items)
+    support = correction_support(all_items, correction_scopes=scopes)
+    assert support[claim.ref] == check and independent.ref not in support
+    assert requires_correction(pair, correction_scopes=scopes)
+    direct = synthesize(pair, group_id="group", correction_scopes=scopes)
+    assert direct == finish_batches(
+        pair,
+        tuple(analyze_batch((e,)) for e in pair),
+        group_id="group",
+        correction_scopes=scopes,
+    )
+    assert direct[0].citations == (claim.ref, check.ref)
+    assert "An omission has not been established" in direct[0].body
+    old = synthesize(pair, group_id="group")
+    joint = synthesize((claim, independent), group_id="joint")
+    pages = consolidate_references(all_items, (old, joint), correction_scopes=scopes)
+    updated = next(p for p in pages if p.id == old[0].id)
+    assert "An omission has not been established" in updated.body
+    assert check.ref in next(p for p in pages if p.id == joint[0].id).citations
+    assert pages == consolidate_references(
+        all_items, (direct, joint), correction_scopes=scopes
+    )

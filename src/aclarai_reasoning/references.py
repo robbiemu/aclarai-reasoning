@@ -10,7 +10,7 @@ from aclarai_contracts import Evidence, Page, Ref, Status
 
 from .evidence import originals
 from .frames import disputed_result
-from .population import correction_support
+from .population import Scopes, correction_support, source_for
 from .synthesis import _CONFLICT, _OMISSION_REVISION, refresh_omission_group
 from .themes import Point, facet, identity, key, point
 from .writing import comparison, context, link, quote, strongest
@@ -158,7 +158,7 @@ def _definition(group: _Group) -> str:
     return ""
 
 
-def _comparison_summaries(concepts, aliases) -> dict[str, Page]:
+def _comparison_summaries(concepts, aliases, correction_scopes) -> dict[str, Page]:
     """Compare directly supported findings even before a reader joins the sources.
 
     When the reader supplies the same neighborhood, use its complete reading
@@ -166,10 +166,14 @@ def _comparison_summaries(concepts, aliases) -> dict[str, Page]:
     """
     summaries = {}
     for cid, groups in concepts.items():
-        direct = [g for g in groups if len({p.ref.source_id for p in g.points}) == 1]
+        direct = [
+            g
+            for g in groups
+            if len({source_for(p.ref, correction_scopes) for p in g.points}) == 1
+        ]
         points = _unique(direct)
         if (
-            len({p.ref.source_id for p in points}) < 2
+            len({source_for(p.ref, correction_scopes) for p in points}) < 2
             or not all(p.frame and p.kind == "finding" for p in points)
             or len({key(p.term) for p in points}) != 1
             or not all(p.term for p in points)
@@ -209,7 +213,10 @@ def _comparison_summaries(concepts, aliases) -> dict[str, Page]:
 
 
 def consolidate_references(
-    evidence: tuple[Evidence, ...], groups: tuple[tuple[Page, ...], ...]
+    evidence: tuple[Evidence, ...],
+    groups: tuple[tuple[Page, ...], ...],
+    *,
+    correction_scopes: Scopes = None,
 ) -> tuple[Page, ...]:
     """Compose canonical higher tiers, leaving stock Pages and source synopses addressable.
 
@@ -221,7 +228,7 @@ def consolidate_references(
     if verified.status != Status.COMPLETE:
         raise ValueError("incomplete reference inventory")
     by_ref = {e.ref: point(e) for e in verified.items}
-    support = correction_support(verified.items)
+    support = correction_support(verified.items, correction_scopes=correction_scopes)
     qualified: dict[Ref, Point] = {}
     for e in support.values():
         if e.ref in qualified:
@@ -262,12 +269,22 @@ def consolidate_references(
         # A prior release could store a false conflict inside a group that
         # already cited an unrelated audit. The combined cache refresh must
         # repair this too, without touching the pinned private group.
-        if (
-            kinds["subject"].title == _CONFLICT
-            and kinds["synthesis"].revision != _OMISSION_REVISION
+        # Pre-upgrade groups can already cite both halves of a correction
+        # without interpreting them together. Refresh only the public view.
+        cited = set(refs)
+        joined_correction = correction_scopes and any(
+            ref in support
+            and support[ref].ref.source_id != ref.source_id
+            and support[ref].ref in cited
+            for ref in refs
+        )
+        if (kinds["subject"].title == _CONFLICT or joined_correction) and (
+            kinds["synthesis"].revision != _OMISSION_REVISION
         ):
             refreshed = refresh_omission_group(
-                kinds["synthesis"], tuple(by_ref[r].evidence for r in refs)
+                kinds["synthesis"],
+                tuple(by_ref[r].evidence for r in refs),
+                correction_scopes=correction_scopes,
             )
             kinds = {p.kind: p for p in refreshed}
         item = _Group(
@@ -313,7 +330,7 @@ def consolidate_references(
             aliases[g.concept.id] = (cid, labels[cid])
             concepts[cid].append(g)
 
-    comparisons = _comparison_summaries(concepts, aliases)
+    comparisons = _comparison_summaries(concepts, aliases, correction_scopes)
     output.extend(comparisons.values())
 
     def redirect(match: re.Match[str]) -> str:

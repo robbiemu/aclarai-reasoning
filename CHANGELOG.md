@@ -1,5 +1,10 @@
 # aclarai-reasoning changelog
 
+## 0.4.3 · Corrections across verified turn parts
+
+- Accept explicit correction scopes for direct and batched synthesis, comparisons and recovery estimates. Keep physical citations and require matching populations for counting audits.
+- Refresh earlier joined interpretations in the combined public view while retaining their private receipts.
+
 ## 0.4.2 · Resumable source analysis
 
 - Carry retractions in evidence conditions into subject and concept summaries. Apply explicit retractions to the source. Match counting audits to the population named in each omission claim before choosing the citation by unit ID. Keep the original observation intact.
